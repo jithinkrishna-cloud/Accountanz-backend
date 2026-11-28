@@ -47,6 +47,7 @@ clientPortalRoutes.put("/documents/:id/share", validate({ params: idParam, body:
 clientPortalRoutes.post("/requests/:id/attach", validate({ params: idParam, body: attachDocumentSchema }), c.attachToRequest);
 clientPortalRoutes.get("/requests", c.requests);
 clientPortalRoutes.get("/tasks", validate({ query: tasksQuerySchema }), c.tasks);
+clientPortalRoutes.get("/tasks/:id", validate({ params: idParam }), c.task);
 clientPortalRoutes.post("/tasks", validate({ body: clientTaskSchema }), c.createTask);
 clientPortalRoutes.patch("/tasks/:id", validate({ params: idParam, body: clientTaskSchema }), c.updateTask);
 clientPortalRoutes.delete("/tasks/:id", validate({ params: idParam }), c.deleteTask);

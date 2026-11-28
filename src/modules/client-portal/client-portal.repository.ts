@@ -180,6 +180,37 @@ export const visibleTasks = (clientId: number, period: string) =>
     [clientId, period],
   );
 
+/** One job the company can see, with what its own page needs on top of the month's list. */
+export const findVisibleTask = (clientId: number, id: number) =>
+  queryOne<{ id: number; period: string; title: string; description: string | null; status: string; due_date: string | null; checklist: { text: string; done: boolean }[]; assignee_id: number | null; handled_by: string | null; reviewer_id: number | null; checked_by: string | null; created_by_client: 0 | 1; created_at: string; submitted_at: string | null }>(
+    `SELECT t.id, t.period, t.title, t.description, t.status, t.due_date, t.checklist, t.assignee_id, a.full_name AS handled_by, t.reviewer_id, r.full_name AS checked_by,
+            EXISTS (SELECT 1 FROM client_users cu WHERE cu.user_id = t.created_by AND cu.client_id = t.client_id) AS created_by_client,
+            t.created_at, t.submitted_at
+       FROM tasks t LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN users r ON r.id = t.reviewer_id
+      WHERE t.client_id = ? AND t.id = ? AND t.client_visible = 1`,
+    [clientId, id],
+  );
+
+/** When the job was approved, if it was. Reviewers' comments are internal and stay out of the portal. */
+export const taskApprovedAt = async (taskId: number) =>
+  (await queryOne<{ at: string }>(`SELECT MAX(created_at) AS at FROM task_reviews WHERE task_id = ? AND decision = 'approved'`, [taskId]))?.at ?? null;
+
+/** Document requests raised for this job. */
+export const taskRequests = (clientId: number, taskId: number) =>
+  query<{ id: number; description: string; due_date: string | null; status: string; requested_by: string | null; files: number }>(
+    `SELECT r.id, r.description, r.due_date, r.status, u.full_name AS requested_by, (SELECT COUNT(*) FROM documents d WHERE d.request_id = r.id) AS files
+       FROM document_requests r LEFT JOIN users u ON u.id = r.requested_by
+      WHERE r.client_id = ? AND r.task_id = ? AND r.status <> 'cancelled' ORDER BY r.status = 'open' DESC, r.created_at`,
+    [clientId, taskId],
+  );
+
+/** Sign-offs the team asked for on this job. */
+export const taskApprovals = (clientId: number, taskId: number) =>
+  query<{ id: number; subject: string; status: string; created_at: string; decided_at: string | null }>(
+    `SELECT id, subject, status, created_at, decided_at FROM client_approvals WHERE client_id = ? AND related_task_id = ? ORDER BY created_at DESC`,
+    [clientId, taskId],
+  );
+
 export const taskPeriods = (clientId: number) =>
   query<{ period: string }>(`SELECT DISTINCT period FROM tasks WHERE client_id = ? AND client_visible = 1 ORDER BY period DESC LIMIT 12`, [clientId]);
 

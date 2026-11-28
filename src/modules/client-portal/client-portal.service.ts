@@ -105,6 +105,18 @@ export async function getTasks(ctx: ClientContext, period?: string) {
   return { period: p, periods: [...new Set([currentPeriod(), ...periods.map((x) => x.period)])], tasks };
 }
 
+/** One job's own page: the job, when it moved along, and the document requests and sign-offs tied to it. */
+export async function getTask(ctx: ClientContext, id: number) {
+  const task = await repo.findVisibleTask(ctx.clientId, id);
+  if (!task) throw AppError.notFound("Task");
+  const [approved_at, requests, approvals] = await Promise.all([
+    task.status === "approved" ? repo.taskApprovedAt(id) : Promise.resolve(null),
+    repo.taskRequests(ctx.clientId, id),
+    repo.taskApprovals(ctx.clientId, id),
+  ]);
+  return { ...task, approved_at, requests: requests.map((r) => ({ ...r, files: Number(r.files) })), approvals };
+}
+
 export async function getBilling(ctx: ClientContext) {
   const [pkg, invoices, payments] = await Promise.all([repo.activePackage(ctx.clientId), repo.invoices(ctx.clientId), repo.payments(ctx.clientId)]);
   const outstanding = invoices.filter((i) => i.status === "issued" || i.status === "overdue").reduce((s, i) => s + (i.total - i.paid), 0);

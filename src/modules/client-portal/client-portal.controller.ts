@@ -59,6 +59,7 @@ export async function withdrawMeetingRequest(req: Request, res: Response) {
   res.status(204).end();
 }
 export const billing = async (_req: Request, res: Response) => void res.json(await service.getBilling(ctx(res)));
+export const task = async (_req: Request, res: Response) => void res.json(await service.getTask(ctx(res), idOf(res)));
 export const tasks = async (_req: Request, res: Response) => void res.json(await service.getTasks(ctx(res), (res.locals.query as { period?: string }).period));
 // Document Centre folders (any depth) and moving files between them.
 export const folders = async (_req: Request, res: Response) => void res.json({ items: await folderService.listFolders(ctx(res).clientId) });
