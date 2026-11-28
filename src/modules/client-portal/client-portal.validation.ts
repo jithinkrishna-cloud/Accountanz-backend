@@ -2,7 +2,7 @@ import { z } from "zod";
 import { optionalText, periodSchema } from "../../utils/zod-helpers.js";
 import { mentionsSchema } from "../communication/communication.validation.js";
 import { DOCUMENT_CATEGORIES } from "../documents/document.types.js";
-import { financialProfileSchema, portalClientUpdateSchema, stakeholderSchema } from "../clients/client.validation.js";
+import { branchBodySchema, financialProfileSchema, portalClientUpdateSchema, stakeholderSchema } from "../clients/client.validation.js";
 import { serviceRequirementsSchema } from "../onboarding/onboarding.validation.js";
 import { NOTIFICATION_PREFS } from "./client-portal.types.js";
 
@@ -21,6 +21,8 @@ export { portalClientUpdateSchema };
 export const portalStakeholderSchema = stakeholderSchema.pick({ stakeholder_type: true, full_name: true, designation: true, ownership_percentage: true, is_primary: true });
 export const portalFinancialProfileSchema = financialProfileSchema.omit({ notes: true });
 export const portalServicesSchema = serviceRequirementsSchema.omit({ notes: true });
+/** A branch from the portal: name and GSTIN. The team's internal branch reference stays as it is. */
+export const portalBranchSchema = branchBodySchema.omit({ external_branch_ref: true });
 export const portalStakeholderParams = z.object({ id: z.coerce.number().int().positive() });
 
 export const uploadMetaSchema = z.object({

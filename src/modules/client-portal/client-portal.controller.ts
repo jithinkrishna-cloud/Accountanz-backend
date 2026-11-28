@@ -160,6 +160,30 @@ export async function removeStakeholder(req: Request, res: Response) {
   res.json(await service.getBusiness(c));
 }
 
+/** Branches (additional places of business). Same rules as the admin side: a GSTIN can't belong to another company. */
+export async function addBranch(req: Request, res: Response) {
+  const c = ownerOf(res);
+  const { name, gstin } = req.body as { name: string; gstin: string | null };
+  await clientService.addBranch(req.user!, c.clientId, { name, gstin, external_branch_ref: null });
+  res.json(await service.getBusiness(c));
+}
+
+export async function updateBranch(req: Request, res: Response) {
+  const c = ownerOf(res);
+  const id = idOf(res);
+  const existing = await clientRepo.findBranch(c.clientId, id);
+  if (!existing) throw AppError.notFound("Branch");
+  const { name, gstin } = req.body as { name: string; gstin: string | null };
+  await clientService.updateBranch(req.user!, c.clientId, id, { name, gstin, external_branch_ref: existing.external_branch_ref ?? null });
+  res.json(await service.getBusiness(c));
+}
+
+export async function removeBranch(req: Request, res: Response) {
+  const c = ownerOf(res);
+  await clientService.removeBranch(req.user!, c.clientId, idOf(res));
+  res.json(await service.getBusiness(c));
+}
+
 export async function saveFinancialProfile(req: Request, res: Response) {
   const c = ownerOf(res);
   const notes = (await clientRepo.getFinancialProfile(c.clientId))?.notes ?? null; // the team's notes stay as they are
