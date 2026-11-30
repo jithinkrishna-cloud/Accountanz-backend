@@ -204,7 +204,7 @@ export async function fileFiling(actor: AuthUser, id: number, input: FileInput) 
   assertProof(f, input);
   await withTransaction(async (conn) => {
     await repo.updateFiling(id, { status: "filed", filed_on: input.filed_on, filed_by: actor.id, acknowledgement_no: input.acknowledgement_no, amount_paid: input.amount_paid ?? null, proof_pending_reason: f.proof_document_id ? null : input.proof_pending_reason!, ...(input.notes ? { notes: input.notes } : {}) }, conn);
-    await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId: f.client_id, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no}` }, conn);
+    await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId: f.client_id, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no}${f.proof_document_id ? " · proof attached" : ` · proof pending: ${input.proof_pending_reason}`}` }, conn);
   });
   await notifyFiled(f, input.acknowledgement_no, input.filed_on);
   return getFiling(actor, id);
@@ -267,7 +267,7 @@ export async function clientFile(actor: AuthUser, clientId: number, id: number, 
   assertProof(f, input);
   await withTransaction(async (conn) => {
     await repo.updateFiling(id, { status: "filed", filed_on: input.filed_on, filed_by: actor.id, acknowledgement_no: input.acknowledgement_no, amount_paid: input.amount_paid ?? null, proof_pending_reason: f.proof_document_id ? null : input.proof_pending_reason! }, conn);
-    await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no} (by the client)` }, conn);
+    await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no}${f.proof_document_id ? " · proof attached" : ` · proof pending: ${input.proof_pending_reason}`} (by the client)` }, conn);
   });
   return clientView(clientId);
 }

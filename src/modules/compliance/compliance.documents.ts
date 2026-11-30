@@ -129,7 +129,7 @@ export async function storeProof(actor: AuthUser, f: FilingRow, file: Express.Mu
         conn,
       );
       await execute(`UPDATE compliance_filings SET proof_document_id = ?, proof_pending_reason = NULL WHERE id = ?`, [docId, f.id], conn);
-      await recordAudit(actor, { action: "Filing proof added", entityType: "ComplianceFiling", entityId: f.id, clientId: f.client_id, details: `${ruleName(f.rule_code)} ${f.period_label}: ${file.originalname}` }, conn);
+      await recordAudit(actor, { action: "Filing proof added", entityType: "ComplianceFiling", entityId: f.id, clientId: f.client_id, details: `${ruleName(f.rule_code)} ${f.period_label}: proof added (${file.originalname})${f.proof_pending_reason ? `; was pending: ${f.proof_pending_reason}` : ""}` }, conn);
       return docId;
     });
   } catch (err) {
