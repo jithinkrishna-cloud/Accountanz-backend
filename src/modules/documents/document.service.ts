@@ -8,6 +8,7 @@ import { notifyDocumentRequested } from "../notifications/notification.service.j
 import { listFoldersForClients } from "../document-folders/document-folder.repository.js";
 import { assertStaffFolder, canSeeDocument, createRequestFolder, documentVisibility, folderPaths, moveDocument } from "../document-folders/document-folder.service.js";
 import type { MoveDocumentInput } from "../document-folders/document-folder.validation.js";
+import { queueOnUpload } from "../ocr/ocr.service.js";
 import * as repo from "./document.repository.js";
 import type { DocumentRow, DocumentStatus } from "./document.types.js";
 import type { CreateRequestInput, DocumentListQuery, RequestListQuery, StaffUploadInput } from "./document.validation.js";
@@ -71,7 +72,9 @@ export async function uploadDocument(actor: AuthUser, input: StaffUploadInput, f
       await recordAudit(actor, { action: "Document uploaded", entityType: "Document", entityId: docId, clientId: input.client_id, details: file.originalname }, conn);
       return docId;
     });
-    return toView((await repo.findDocument(id))!);
+    const saved = (await repo.findDocument(id))!;
+    await queueOnUpload(saved);
+    return toView(saved);
   } catch (err) {
     await deleteFile(key);
     throw err;

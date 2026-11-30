@@ -15,6 +15,7 @@ import { pendingChangeForClient } from "../package-changes/package-change.reposi
 import { findPackageById, listPackages } from "../packages/package.repository.js";
 import * as repo from "./client-portal.repository.js";
 import { NOTIFICATION_PREFS, type ClientContext, type NotificationPrefs } from "./client-portal.types.js";
+import { queueOnUpload } from "../ocr/ocr.service.js";
 import type { ApprovalDecisionInput, MeetingRequestInput, NewThreadInput, SettingsInput, UploadMeta } from "./client-portal.validation.js";
 
 const currentPeriod = () => {
@@ -142,6 +143,7 @@ export async function uploadDocument(actor: AuthUser, ctx: ClientContext, meta: 
       await recordAudit(actor, { action: "Document uploaded", entityType: "Document", entityId: id, clientId: ctx.clientId, details: `${file.originalname}${request ? ` for "${request.description}"` : ""}` }, conn);
       return { id, request };
     });
+    await queueOnUpload({ id: result.id, client_id: ctx.clientId, category: meta.category, mime_type: file.mimetype });
     if (result.request) void notifyDocumentReceived(result.request.requested_by, { clientName: ctx.clientName, fileName: file.originalname, request: result.request.description, documentId: result.id });
     return { id: result.id, fulfilled_request: result.request?.id ?? null };
   } catch (err) {

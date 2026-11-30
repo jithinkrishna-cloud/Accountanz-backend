@@ -38,6 +38,9 @@ const schema = z.object({
    * Unset = APP_URL, which works because the frontend forwards /api/* to this server.
    */
   API_PUBLIC_URL: z.url().optional(),
+  /** Invoice OCR service (base URL incl. /api/v1, and its X-API-Key). Without both, invoices aren't read automatically. */
+  OCR_BASE_URL: z.url().optional(),
+  OCR_API_KEY: z.string().min(1).optional(),
 });
 
 const parsed = schema.safeParse(process.env);

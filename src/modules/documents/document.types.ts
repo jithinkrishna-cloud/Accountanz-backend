@@ -22,6 +22,8 @@ export interface DocumentRow {
   folder_id: number | null;
   uploaded_by_id: number | null;
   created_at: string;
+  /** Invoice reading (OCR); null = not read. */
+  extraction_status: "queued" | "processing" | "ready" | "verified" | "failed" | "discarded" | null;
 }
 
 export const REQUEST_STATUSES = ["open", "fulfilled", "cancelled"] as const;

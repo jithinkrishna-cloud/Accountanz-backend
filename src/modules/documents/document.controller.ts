@@ -5,6 +5,8 @@ import type { StoredFile } from "../../utils/file-storage.js";
 import * as folderService from "../document-folders/document-folder.service.js";
 import type { MoveDocumentInput, RenameFolderInput } from "../document-folders/document-folder.validation.js";
 import * as service from "./document.service.js";
+import * as ocr from "../ocr/ocr.service.js";
+import type { ExtractionUpdateInput } from "../ocr/ocr.validation.js";
 import type { CreateRequestInput, DocumentListQuery, DocumentStatusInput, RequestListQuery, StaffCreateFolderInput, StaffUploadInput } from "./document.validation.js";
 
 const id = (res: Response) => (res.locals.params as IdParam).id;
@@ -68,4 +70,20 @@ export async function renameFolder(req: Request, res: Response) {
 export async function deleteFolder(req: Request, res: Response) {
   await folderService.deleteStaffFolder(req.user!, id(res));
   res.status(204).end();
+}
+
+// ── Invoice data (OCR) ──
+export const extraction = async (req: Request, res: Response) => void res.json(await ocr.getExtraction(req.user!, id(res)));
+export const readInvoice = async (req: Request, res: Response) => void res.json(await ocr.readDocument(req.user!, id(res)));
+export const updateExtraction = async (req: Request, res: Response) => void res.json(await ocr.updateExtraction(req.user!, id(res), req.body as ExtractionUpdateInput));
+export const verifyExtraction = async (req: Request, res: Response) => void res.json(await ocr.verifyExtraction(req.user!, id(res)));
+export const discardExtraction = async (req: Request, res: Response) => void res.json(await ocr.discardExtraction(req.user!, id(res)));
+export const extractions = async (req: Request, res: Response) => void res.json(await ocr.listExtractions(req.user!, res.locals.query as { client_id: number; period?: string; status?: string }));
+
+export async function exportExtractions(req: Request, res: Response) {
+  const q = res.locals.query as { client_id: number; period?: string };
+  const { csv } = await ocr.exportVerified(req.user!, q);
+  res.setHeader("Cache-Control", "private, no-store");
+  res.attachment(`invoices-${q.client_id}${q.period ? `-${q.period}` : ""}.csv`);
+  res.type("text/csv").send(csv);
 }
