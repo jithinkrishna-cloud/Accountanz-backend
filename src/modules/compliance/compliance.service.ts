@@ -1,0 +1,264 @@
+import { withTransaction, type Param } from "../../database/connection.js";
+import type { AuthUser } from "../../types/auth.types.js";
+import { AppError } from "../../utils/app-error.js";
+import { logger } from "../../utils/logger.js";
+import { clientScope, isAdmin, requireClientAccess } from "../access/client-access.js";
+import { recordAudit } from "../audit/audit.service.js";
+import { addDays, AUTHORITY_LABELS, RULE_BY_CODE, RULES, type ComplianceProfile, type Rule } from "./compliance.rules.js";
+import * as repo from "./compliance.repository.js";
+import type { FileInput, FilingListQuery, FilingUpdateInput, SettingsInput } from "./compliance.validation.js";
+
+/**
+ * Compliance calendar. Which filings a client has comes from their registrations (compliance.rules); a generator
+ * creates each period ahead of time with an owner; staff move it to filed with an acknowledgement number. Filings
+ * the client's package doesn't cover are "client files": tracked and visible, but not assigned to the team.
+ */
+
+/** How far ahead (and back, on first run) periods are created. */
+const AHEAD_DAYS = 75;
+const BACK_DAYS = 30;
+const today = () => new Date().toISOString().slice(0, 10);
+const registered = (s: string | null) => s === "registered";
+
+export function toProfile(r: repo.ProfileRow): ComplianceProfile {
+  return {
+    business_type: r.business_type,
+    state: r.state,
+    gstin_registered: registered(r.gstin_status),
+    gst_frequency: r.gst_filing_frequency,
+    tan_registered: registered(r.tan_status),
+    pf_registered: registered(r.pf_status),
+    esi_registered: registered(r.esi_status),
+    pt_registered: registered(r.professional_tax_status),
+    tax_audit: !!r.tax_audit_applicable,
+    annual_turnover: r.annual_turnover == null ? null : Number(r.annual_turnover),
+    agm_date: r.agm_date,
+  };
+}
+
+/** For one client: every rule, whether it applies (auto or overridden), who files it and the default owner. */
+async function resolveRules(clientId: number, row: repo.ProfileRow) {
+  const p = toProfile(row);
+  const [services, team, overrides] = await Promise.all([repo.engagedServices(clientId), repo.teamByRole(clientId), repo.settings(clientId)]);
+  const byRule = new Map(overrides.map((s) => [s.rule_code, s]));
+  const ownerFor = (rule: Rule) =>
+    team.find((m) => m.team_role === rule.defaultRole)?.user_id ?? team.find((m) => m.team_role === "finance_manager")?.user_id ?? team[0]?.user_id ?? null;
+  return RULES.map((rule) => {
+    const auto = rule.applies(p);
+    const s = byRule.get(rule.code);
+    const enabled = s?.enabled == null ? auto.applies : !!s.enabled;
+    const engaged = !!rule.service && services.includes(rule.service);
+    const handledBy: repo.HandledBy = s?.handled_by ?? (engaged ? "team" : "client");
+    return { rule, profile: p, auto, setting: s ?? null, enabled, engaged, handledBy, assignee: handledBy === "team" ? (s?.assignee_id ?? ownerFor(rule)) : null, team };
+  });
+}
+
+/** Creates missing periods for one client within the window; tidies rules that no longer apply. Idempotent. */
+export async function generateForClient(clientId: number) {
+  const row = await repo.profile(clientId);
+  if (!row || !["active", "onboarding"].includes(row.client_status)) return 0;
+  const from = addDays(today(), -BACK_DAYS);
+  const to = addDays(today(), AHEAD_DAYS);
+  let created = 0;
+  for (const r of await resolveRules(clientId, row)) {
+    if (!r.enabled) {
+      await repo.removeFutureUntouched(clientId, r.rule.code);
+      continue;
+    }
+    for (const period of r.rule.periods(from, to, r.profile)) {
+      if (await repo.insertIfMissing({ client_id: clientId, rule_code: r.rule.code, ...period, handled_by: r.handledBy, assignee_id: r.assignee })) created++;
+    }
+    await repo.refreshOpen(clientId, r.rule.code, r.handledBy, r.assignee);
+  }
+  return created;
+}
+
+export async function generateAll() {
+  let created = 0;
+  for (const p of await repo.activeProfiles()) created += await generateForClient(p.client_id);
+  return created;
+}
+
+// ── Background generation (daily; also at start-up) ──
+
+let timer: NodeJS.Timeout | null = null;
+export function startComplianceJob() {
+  if (timer) return;
+  const run = () => void generateAll().then((n) => n && logger.info(`Compliance: ${n} filing period(s) created`)).catch((err) => logger.error({ err }, "Compliance generation failed"));
+  setTimeout(run, 2000).unref();
+  timer = setInterval(run, 6 * 60 * 60 * 1000); // every 6 hours keeps the 75-day window topped up
+  timer.unref();
+}
+export function stopComplianceJob() {
+  if (timer) clearInterval(timer);
+  timer = null;
+}
+
+// ── Views ──
+
+const describe = (code: string) => {
+  const r = RULE_BY_CODE.get(code);
+  return { rule_name: r?.name ?? code, authority: r?.authority ?? null, authority_label: r ? AUTHORITY_LABELS[r.authority] : null, rule_description: r?.description ?? null };
+};
+const isOpen = (s: repo.FilingStatus) => s === "upcoming" || s === "in_progress" || s === "waiting_client";
+const toView = (f: repo.FilingRow) => ({
+  ...f,
+  ...describe(f.rule_code),
+  amount_paid: f.amount_paid == null ? null : Number(f.amount_paid),
+  overdue: isOpen(f.status) && f.due_date < today(),
+  days_left: Math.round((Date.parse(`${f.due_date}T00:00:00Z`) - Date.parse(`${today()}T00:00:00Z`)) / 86_400_000),
+});
+export type FilingView = ReturnType<typeof toView>;
+
+export async function listFilings(actor: AuthUser, q: FilingListQuery) {
+  if (q.client_id) await requireClientAccess(actor, q.client_id);
+  const scope = clientScope(actor, "f.client_id");
+  const rule_codes = q.authority ? RULES.filter((r) => r.authority === q.authority).map((r) => r.code) : undefined;
+  const assignee_id = q.mine ? actor.id : q.assignee_id;
+  const [rows, s] = await Promise.all([
+    repo.listFilings({ scope, client_id: q.client_id, status: q.status, view: q.view, rule_codes, assignee_id, handled_by: q.handled_by, from: q.from, to: q.to, limit: 500 }),
+    repo.summary(scope, q.client_id ? { sql: "f.client_id = ?", params: [q.client_id] } : q.mine ? { sql: "f.assignee_id = ?", params: [actor.id] } : { sql: "1 = 1", params: [] }),
+  ]);
+  const n = (v: string | undefined) => Number(v ?? 0);
+  return {
+    items: rows.map(toView),
+    summary: { overdue: n(s?.overdue), week: n(s?.week), waiting: n(s?.waiting), filed_month: n(s?.filed_month), open: n(s?.open), unassigned: n(s?.unassigned) },
+  };
+}
+
+async function requireFiling(actor: AuthUser, id: number) {
+  const f = await repo.findFiling(id);
+  if (!f) throw AppError.notFound("Filing");
+  await requireClientAccess(actor, f.client_id, "Filing");
+  return f;
+}
+
+export async function getFiling(actor: AuthUser, id: number) {
+  const f = await requireFiling(actor, id);
+  const [hist, team] = await Promise.all([repo.history(id), repo.teamByRole(f.client_id)]);
+  return { ...toView(f), history: hist, team: dedupe(team) };
+}
+
+const dedupe = (team: { user_id: number; full_name: string; team_role: string }[]) => {
+  const m = new Map<number, { user_id: number; full_name: string; roles: string[] }>();
+  for (const t of team) {
+    const e = m.get(t.user_id);
+    if (e) e.roles.push(t.team_role);
+    else m.set(t.user_id, { user_id: t.user_id, full_name: t.full_name, roles: [t.team_role] });
+  }
+  return [...m.values()];
+};
+
+const STATUS_LABEL: Record<repo.FilingStatus, string> = { upcoming: "Upcoming", in_progress: "In progress", waiting_client: "Waiting on client", filed: "Filed", not_applicable: "Not applicable" };
+
+/** Status (not "filed": that needs the acknowledgement), owner, who files it, notes, due date with a reason. */
+export async function updateFiling(actor: AuthUser, id: number, input: FilingUpdateInput) {
+  const f = await requireFiling(actor, id);
+  const fields: Record<string, Param> = {};
+  const changes: string[] = [];
+  if (input.status && input.status !== f.status) {
+    if (input.status === "not_applicable" && !input.notes && !f.notes) throw new AppError("VALIDATION_ERROR", "Say why it doesn't apply", { fieldErrors: { notes: ["Say why it doesn't apply"] } });
+    fields.status = input.status;
+    if (f.status === "filed") Object.assign(fields, { filed_on: null, filed_by: null }); // reopened; the ack stays for reference
+    changes.push(`${STATUS_LABEL[f.status]} → ${STATUS_LABEL[input.status]}`);
+  }
+  if (input.assignee_id !== undefined && input.assignee_id !== f.assignee_id) {
+    if (input.assignee_id !== null && !(await repo.teamByRole(f.client_id)).some((m) => m.user_id === input.assignee_id)) {
+      throw new AppError("VALIDATION_ERROR", "Pick someone on this client's team", { fieldErrors: { assignee_id: ["Pick someone on this client's team"] } });
+    }
+    fields.assignee_id = input.assignee_id;
+    changes.push("owner changed");
+  }
+  if (input.handled_by && input.handled_by !== f.handled_by) {
+    fields.handled_by = input.handled_by;
+    if (input.handled_by === "client") fields.assignee_id = null;
+    changes.push(input.handled_by === "client" ? "client files this" : "our team files this");
+  }
+  if (input.notes !== undefined && input.notes !== f.notes) {
+    fields.notes = input.notes;
+    changes.push("notes");
+  }
+  if (input.due_date && input.due_date !== f.due_date) {
+    if (!input.due_change_reason) throw new AppError("VALIDATION_ERROR", "Give a reason (e.g. the notification extending it)", { fieldErrors: { due_change_reason: ["Give a reason"] } });
+    Object.assign(fields, { due_date: input.due_date, due_change_reason: input.due_change_reason });
+    changes.push(`due date ${f.due_date} → ${input.due_date} (${input.due_change_reason})`);
+  }
+  if (!changes.length) return getFiling(actor, id);
+  await withTransaction(async (conn) => {
+    await repo.updateFiling(id, fields, conn);
+    await recordAudit(actor, { action: "Filing updated", entityType: "ComplianceFiling", entityId: id, clientId: f.client_id, details: `${describe(f.rule_code).rule_name} ${f.period_label}: ${changes.join("; ")}` }, conn);
+  });
+  return getFiling(actor, id);
+}
+
+/** Marks a filing done. The acknowledgement number (ARN / ack / SRN) is required. */
+export async function fileFiling(actor: AuthUser, id: number, input: FileInput) {
+  const f = await requireFiling(actor, id);
+  if (f.status === "not_applicable") throw AppError.conflict("This filing is marked not applicable");
+  await withTransaction(async (conn) => {
+    await repo.updateFiling(id, { status: "filed", filed_on: input.filed_on, filed_by: actor.id, acknowledgement_no: input.acknowledgement_no, amount_paid: input.amount_paid ?? null, ...(input.notes ? { notes: input.notes } : {}) }, conn);
+    await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId: f.client_id, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no}` }, conn);
+  });
+  return getFiling(actor, id);
+}
+
+// ── Per-client settings ──
+
+export async function getClientSettings(actor: AuthUser, clientId: number) {
+  await requireClientAccess(actor, clientId);
+  const row = await repo.profile(clientId);
+  if (!row) throw AppError.notFound("Client");
+  const rules = await resolveRules(clientId, row);
+  const team = rules[0]?.team ?? [];
+  return {
+    profile: {
+      business_type: row.business_type, state: row.state, gstin_status: row.gstin_status, tan_status: row.tan_status,
+      professional_tax_status: row.professional_tax_status, annual_turnover: row.annual_turnover == null ? null : Number(row.annual_turnover),
+      gst_filing_frequency: row.gst_filing_frequency, tax_audit_applicable: !!row.tax_audit_applicable, agm_date: row.agm_date,
+      pf_status: row.pf_status, esi_status: row.esi_status,
+    },
+    rules: rules.map((r) => ({
+      code: r.rule.code, name: r.rule.name, authority: r.rule.authority, authority_label: AUTHORITY_LABELS[r.rule.authority], description: r.rule.description,
+      auto_applies: r.auto.applies, reason: r.auto.reason, enabled: r.enabled, enabled_override: r.setting?.enabled == null ? null : !!r.setting.enabled,
+      engaged: r.engaged, handled_by: r.handledBy, handled_by_override: r.setting?.handled_by ?? null, assignee_id: r.assignee, assignee_override: r.setting?.assignee_id ?? null,
+    })),
+    team: dedupe(team),
+    can_edit: isAdmin(actor) || team.some((m) => m.user_id === actor.id && (m.team_role === "finance_manager" || m.team_role === "cfo")),
+  };
+}
+
+/** Saves the client's compliance fields and rule overrides, then regenerates their filings. */
+export async function saveClientSettings(actor: AuthUser, clientId: number, input: SettingsInput) {
+  const current = await getClientSettings(actor, clientId);
+  if (!current.can_edit) throw AppError.forbidden("Only admins and the client's finance manager or CFO can change this");
+  await withTransaction(async (conn) => {
+    await repo.saveProfileFields(clientId, input.profile, conn);
+    for (const r of input.rules) {
+      if (!RULE_BY_CODE.has(r.code)) continue;
+      await repo.saveSetting(clientId, { rule_code: r.code, enabled: r.enabled == null ? null : r.enabled ? 1 : 0, handled_by: r.handled_by ?? null, assignee_id: r.assignee_id ?? null }, actor.id, conn);
+    }
+    await recordAudit(actor, { action: "Compliance settings saved", entityType: "Client", entityId: clientId, clientId }, conn);
+  });
+  await generateForClient(clientId);
+  return getClientSettings(actor, clientId);
+}
+
+// ── Client portal ──
+
+export async function clientView(clientId: number) {
+  const rows = await repo.clientFilings(clientId);
+  return { items: rows.map(toView) };
+}
+
+/** A company owner records a filing they handle themselves. */
+export async function clientFile(actor: AuthUser, clientId: number, id: number, input: FileInput) {
+  const f = await repo.findFiling(id);
+  if (!f || f.client_id !== clientId) throw AppError.notFound("Filing");
+  if (f.handled_by !== "client") throw AppError.conflict("Your accounting team files this one");
+  if (!isOpen(f.status)) throw AppError.conflict("This filing is already closed");
+  await withTransaction(async (conn) => {
+    await repo.updateFiling(id, { status: "filed", filed_on: input.filed_on, filed_by: actor.id, acknowledgement_no: input.acknowledgement_no, amount_paid: input.amount_paid ?? null }, conn);
+    await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no} (by the client)` }, conn);
+  });
+  return clientView(clientId);
+}

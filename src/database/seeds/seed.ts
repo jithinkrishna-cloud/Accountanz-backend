@@ -13,6 +13,7 @@ import bcrypt from "bcryptjs";
 import type { PoolConnection } from "mysql2/promise";
 import { env, isProd } from "../../config/env.js";
 import { onEngagementActivated } from "../../modules/projects/client-space-hooks.js";
+import { seedCompliance } from "./demo-compliance.js";
 import type { AuthUser } from "../../types/auth.types.js";
 import { logger } from "../../utils/logger.js";
 import { execute, pool, query, withTransaction, type Param } from "../connection.js";
@@ -476,6 +477,9 @@ async function main() {
     await conn.query(`UPDATE audit_logs a JOIN users u ON u.id = a.actor_id SET a.actor_email = u.email WHERE a.actor_email IS NULL`);
     await ins(conn, "audit_logs", { actor_id: admin, actor_email: "admin@accountanz.in", actor_role: "super_admin", action: "Workspace seeded", entity_type: "AppSetting", entity_id: "1", details: "Demo data loaded" });
   });
+
+  // Compliance calendar: registrations, generated filings and filing history (needs the committed clients and teams).
+  await seedCompliance();
 
   logger.info("Seed complete: every table was wiped and demo data loaded. Sign in as admin@accountanz.in with SEED_PASSWORD.");
   await pool.end();

@@ -12,6 +12,9 @@ import { requireContext } from "./client-portal.service.js";
 import { exploreRoutes } from "../accountant-requests/accountant-request.routes.js";
 import { messageParam } from "../communication/communication.validation.js";
 import { companyTaxDetailsSchema } from "../clients/client.validation.js";
+import * as compliance from "../compliance/compliance.service.js";
+import { fileSchema, type FileInput } from "../compliance/compliance.validation.js";
+import { AppError } from "../../utils/app-error.js";
 import { approvalDecisionSchema, clientTaskSchema, meetingRequestSchema, newThreadSchema, portalBranchSchema, portalClientUpdateSchema, portalFinancialProfileSchema, portalServicesSchema, portalStakeholderParams, portalStakeholderSchema, replySchema, settingsSchema, tasksQuerySchema, uploadMetaSchema } from "./client-portal.validation.js";
 import { startInvoicePayment } from "../payments/easebuzz/easebuzz.service.js";
 import { attachDocumentSchema, createFolderSchema, moveDocumentSchema, renameFolderSchema, shareFolderSchema } from "../document-folders/document-folder.validation.js";
@@ -66,6 +69,12 @@ clientPortalRoutes.get("/meeting-requests", c.meetingRequests);
 clientPortalRoutes.post("/meeting-requests", validate({ body: meetingRequestSchema }), c.requestMeeting);
 clientPortalRoutes.post("/meeting-requests/:id/withdraw", validate({ params: idParam }), c.withdrawMeetingRequest);
 clientPortalRoutes.get("/billing", c.billing);
+clientPortalRoutes.get("/compliance", async (_req, res) => void res.json(await compliance.clientView((res.locals.client as ClientContext).clientId)));
+clientPortalRoutes.post("/compliance/:id/file", validate({ params: idParam, body: fileSchema }), async (req, res) => {
+  const ctx = res.locals.client as ClientContext;
+  if (ctx.role !== "owner") throw AppError.forbidden("Only the company owner can record filings");
+  res.json(await compliance.clientFile(req.user!, ctx.clientId, (res.locals.params as IdParam).id, req.body as FileInput));
+});
 // "Pay now": returns the Easebuzz checkout URL for the invoice's remaining balance.
 clientPortalRoutes.post("/invoices/:id/pay", validate({ params: idParam }), async (req, res) => {
   const { id } = res.locals.params as IdParam;
