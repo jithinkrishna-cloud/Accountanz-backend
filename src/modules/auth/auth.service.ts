@@ -175,7 +175,10 @@ async function consumeTokenAndSetPassword(input: ResetPasswordInput, purpose: Us
   const passwordHash = await hashPassword(input.password);
   const user = await withTransaction(async (conn) => {
     const token = await repo.findUsableUserTokenForUpdate(sha256(input.token), purpose, conn);
-    if (!token) throw new AppError("VALIDATION_ERROR", "This link is invalid or has expired. Request a new one.");
+    if (!token) {
+      const message = "This link is invalid or has expired.";
+      throw new AppError("VALIDATION_ERROR", message, { fieldErrors: { token: [message] } });
+    }
     const user = await findUserById(token.user_id, conn);
     if (!user || user.status === "disabled") throw AppError.forbidden("This account is not active");
     await repo.markUserTokenUsed(token.id, conn);
