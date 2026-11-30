@@ -5,6 +5,7 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "mail": "node scripts/mailpit.mjs",
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
