@@ -6,6 +6,7 @@ import { clientScope, isAdmin, requireClientAccess } from "../access/client-acce
 import { recordAudit } from "../audit/audit.service.js";
 import { addDays, AUTHORITY_LABELS, RULE_BY_CODE, RULES, type ComplianceProfile, type Rule } from "./compliance.rules.js";
 import * as repo from "./compliance.repository.js";
+import { notifyFiled, runReminders } from "./compliance.reminders.js";
 import type { FileInput, FilingListQuery, FilingUpdateInput, SettingsInput } from "./compliance.validation.js";
 
 /**
@@ -84,7 +85,11 @@ export async function generateAll() {
 let timer: NodeJS.Timeout | null = null;
 export function startComplianceJob() {
   if (timer) return;
-  const run = () => void generateAll().then((n) => n && logger.info(`Compliance: ${n} filing period(s) created`)).catch((err) => logger.error({ err }, "Compliance generation failed"));
+  const run = () =>
+    void generateAll()
+      .then((n) => n && logger.info(`Compliance: ${n} filing period(s) created`))
+      .catch((err) => logger.error({ err }, "Compliance generation failed"))
+      .then(runReminders);
   setTimeout(run, 2000).unref();
   timer = setInterval(run, 6 * 60 * 60 * 1000); // every 6 hours keeps the 75-day window topped up
   timer.unref();
@@ -199,6 +204,7 @@ export async function fileFiling(actor: AuthUser, id: number, input: FileInput) 
     await repo.updateFiling(id, { status: "filed", filed_on: input.filed_on, filed_by: actor.id, acknowledgement_no: input.acknowledgement_no, amount_paid: input.amount_paid ?? null, ...(input.notes ? { notes: input.notes } : {}) }, conn);
     await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId: f.client_id, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no}` }, conn);
   });
+  await notifyFiled(f, input.acknowledgement_no, input.filed_on);
   return getFiling(actor, id);
 }
 
@@ -261,4 +267,11 @@ export async function clientFile(actor: AuthUser, clientId: number, id: number, 
     await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no} (by the client)` }, conn);
   });
   return clientView(clientId);
+}
+
+/** Firm-wide counts (admin dashboard). */
+export async function firmCounts() {
+  const s = await repo.summary({ sql: "1 = 1", params: [] }, { sql: "1 = 1", params: [] });
+  const n = (v: string | undefined) => Number(v ?? 0);
+  return { overdue: n(s?.overdue), week: n(s?.week), waiting: n(s?.waiting), unassigned: n(s?.unassigned), filed_month: n(s?.filed_month) };
 }

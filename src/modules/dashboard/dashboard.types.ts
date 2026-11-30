@@ -11,4 +11,6 @@ export interface AdminDashboard {
   /** True once the period is past day 20, when "behind on closing" starts to apply. */
   closingCheckActive: boolean;
   latestAudit: AuditLogRow[];
+  /** Compliance filings across all clients. */
+  compliance: { overdue: number; week: number; waiting: number; unassigned: number; filed_month: number };
 }

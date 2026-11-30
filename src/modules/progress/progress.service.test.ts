@@ -128,7 +128,7 @@ describe("personTaskList", () => {
 describe("firmProgress", () => {
   const client = (id: number, over: Record<string, unknown> = {}) => ({
     client_id: id, client_name: `C${id}`, status: "active", package_name: null,
-    period_total: "10", period_approved: "2", open_tasks: "5", overdue: "1", awaiting_review: "1", closing_status: "open", ...over,
+    period_total: "10", period_approved: "2", open_tasks: "5", overdue: "1", awaiting_review: "1", closing_status: "open", filings_overdue: "2", filings_week: "1", ...over,
   });
 
   it("totals clients, attaches teams and counts month-end only for active clients", async () => {
@@ -142,6 +142,7 @@ describe("firmProgress", () => {
       active_clients: 2,
       open_tasks: 15,
       overdue: 3,
+      filings_overdue: 6, // compliance filings past due, summed across clients
       awaiting_review: 4,
       awaiting_over_two_days: 2,
       period_total: 30,

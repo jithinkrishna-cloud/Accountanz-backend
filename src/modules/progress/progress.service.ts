@@ -35,6 +35,8 @@ function summary(r: repo.SummaryRow) {
     /** Share of this month's reviews that were approvals; null when nothing was reviewed. */
     approval_rate: reviewed ? Math.round((num(r.approved) / reviewed) * 100) : null,
     hours: Math.round(num(r.minutes) / 6) / 10,
+    /** Compliance filings this person owns that are past due. */
+    filings_overdue: num(r.filings_overdue),
   };
 }
 
@@ -125,6 +127,8 @@ export async function firmProgress(period = currentPeriod()) {
     overdue: num(c.overdue),
     awaiting_review: num(c.awaiting_review),
     closing_status: c.closing_status,
+    filings_overdue: num(c.filings_overdue),
+    filings_week: num(c.filings_week),
     team: teamOf.get(c.client_id) ?? [],
   }));
 
@@ -158,6 +162,7 @@ export async function firmProgress(period = currentPeriod()) {
       active_clients: active.length,
       open_tasks: items.reduce((s, c) => s + c.open_tasks, 0),
       overdue: items.reduce((s, c) => s + c.overdue, 0),
+      filings_overdue: items.reduce((s, c) => s + c.filings_overdue, 0),
       awaiting_review: num(backlog?.waiting),
       awaiting_over_two_days: num(backlog?.over_two_days),
       period_total: items.reduce((s, c) => s + c.period_total, 0),

@@ -28,7 +28,9 @@ const SUMMARY = `
            WHERE t.assignee_id = u.id AND tr.decision = 'approved' AND tr.created_at >= ? AND tr.created_at < ?) AS approved,
          (SELECT COUNT(*) FROM task_reviews tr JOIN tasks t ON t.id = tr.task_id
            WHERE t.assignee_id = u.id AND tr.decision = 'returned' AND tr.created_at >= ? AND tr.created_at < ?) AS returned,
-         (SELECT COALESCE(SUM(w.minutes), 0) FROM work_logs w WHERE w.user_id = u.id AND w.logged_on >= ? AND w.logged_on < ?) AS minutes
+         (SELECT COALESCE(SUM(w.minutes), 0) FROM work_logs w WHERE w.user_id = u.id AND w.logged_on >= ? AND w.logged_on < ?) AS minutes,
+         (SELECT COUNT(*) FROM compliance_filings cf WHERE cf.assignee_id = u.id AND cf.handled_by = 'team'
+            AND cf.status IN ('upcoming','in_progress','waiting_client') AND cf.due_date < CURDATE()) AS filings_overdue
     FROM users u JOIN staff_profiles sp ON sp.user_id = u.id`;
 
 export interface SummaryRow {
@@ -46,6 +48,7 @@ export interface SummaryRow {
   approved: number;
   returned: number;
   minutes: number;
+  filings_overdue: number;
 }
 
 const rangeParams = (m: MonthRange): Param[] => [m.start, m.end, m.start, m.end, m.start, m.end];
@@ -148,6 +151,8 @@ export const firmClients = (period: string, db: Db = pool) =>
     overdue: number;
     awaiting_review: number;
     closing_status: string;
+    filings_overdue: number;
+    filings_week: number;
   }>(
     `SELECT c.id AS client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, c.status,
             (SELECT p.name FROM engagements e JOIN packages p ON p.id = e.package_id
@@ -157,7 +162,10 @@ export const firmClients = (period: string, db: Db = pool) =>
             COALESCE(SUM(t.status IN ${OPEN}), 0) AS open_tasks,
             COALESCE(SUM(t.status IN ${OPEN} AND t.due_date < CURDATE()), 0) AS overdue,
             COALESCE(SUM(t.status = 'submitted'), 0) AS awaiting_review,
-            COALESCE((SELECT pc.status FROM period_closings pc WHERE pc.client_id = c.id AND pc.period = ?), 'open') AS closing_status
+            COALESCE((SELECT pc.status FROM period_closings pc WHERE pc.client_id = c.id AND pc.period = ?), 'open') AS closing_status,
+            (SELECT COUNT(*) FROM compliance_filings cf WHERE cf.client_id = c.id AND cf.status IN ('upcoming','in_progress','waiting_client') AND cf.due_date < CURDATE()) AS filings_overdue,
+            (SELECT COUNT(*) FROM compliance_filings cf WHERE cf.client_id = c.id AND cf.status IN ('upcoming','in_progress','waiting_client')
+               AND cf.due_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 7 DAY) AS filings_week
        FROM clients c
        LEFT JOIN tasks t ON t.client_id = c.id
       WHERE c.status <> 'exited'

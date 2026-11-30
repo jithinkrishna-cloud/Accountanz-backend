@@ -1,5 +1,6 @@
 import { listAuditLogs } from "../audit/audit.repository.js";
 import * as repo from "./dashboard.repository.js";
+import { firmCounts } from "../compliance/compliance.service.js";
 import type { AdminDashboard } from "./dashboard.types.js";
 
 const CLOSING_CHECK_FROM_DAY = 20;
@@ -8,7 +9,7 @@ export async function getAdminDashboard(now = new Date()): Promise<AdminDashboar
   const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const closingCheckActive = now.getDate() > CLOSING_CHECK_FROM_DAY;
 
-  const [clients, engagements, tasks, reviews, revenue, behind, audit] = await Promise.all([
+  const [clients, engagements, tasks, reviews, revenue, behind, audit, compliance] = await Promise.all([
     repo.clientCounts(),
     repo.engagementCounts(),
     repo.taskCounts(period),
@@ -16,6 +17,7 @@ export async function getAdminDashboard(now = new Date()): Promise<AdminDashboar
     repo.revenue(period),
     closingCheckActive ? repo.behindOnClosing(period) : Promise.resolve([]),
     listAuditLogs({ page: 1, pageSize: 10 }),
+    firmCounts(),
   ]);
 
   return {
@@ -28,5 +30,6 @@ export async function getAdminDashboard(now = new Date()): Promise<AdminDashboar
     behindOnClosing: behind,
     closingCheckActive,
     latestAudit: audit.items,
+    compliance,
   };
 }
