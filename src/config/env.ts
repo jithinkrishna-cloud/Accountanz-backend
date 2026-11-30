@@ -27,6 +27,11 @@ const schema = z.object({
   MAIL_FROM: z.string().min(3).default("Accountanz <onboarding@resend.dev>"),
   /** Development only: deliver every e-mail to this address instead of the real recipient. */
   MAIL_REDIRECT_TO: z.email().optional(),
+  /**
+   * Development only: deliver every e-mail over SMTP to a local catcher such as Mailpit
+   * (smtp://localhost:1025, inbox at http://localhost:8025). Takes priority over Resend; refused in production.
+   */
+  MAIL_SMTP_URL: z.url().refine((u) => u.startsWith("smtp://"), "MAIL_SMTP_URL must start with smtp://").optional(),
   /** Vercel Blob read-write token for the private file store (agreements, documents). Uploads fail without it. */
   BLOB_READ_WRITE_TOKEN: z.string().min(1).optional(),
   /** Easebuzz merchant credentials. Without them, "Pay now" says online payments aren't set up. */
@@ -46,6 +51,11 @@ const schema = z.object({
 const parsed = schema.safeParse(process.env);
 if (!parsed.success) {
   console.error("Invalid environment configuration:\n" + z.prettifyError(parsed.error));
+  process.exit(1);
+}
+
+if (parsed.data.NODE_ENV === "production" && parsed.data.MAIL_SMTP_URL) {
+  console.error("Invalid environment configuration:\nMAIL_SMTP_URL is for development only; unset it in production.");
   process.exit(1);
 }
 

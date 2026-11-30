@@ -1,3 +1,4 @@
+import nodemailer from "nodemailer";
 import { Resend } from "resend";
 import { env, isProd } from "../config/env.js";
 import { logger } from "./logger.js";
@@ -20,6 +21,8 @@ export interface MailResult {
 }
 
 const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
+/** Development mail catcher (Mailpit). env.ts refuses MAIL_SMTP_URL in production; the isProd check is a second guard. */
+const smtp = !isProd && env.MAIL_SMTP_URL ? nodemailer.createTransport(env.MAIL_SMTP_URL) : null;
 const RETRY_DELAYS_MS = [1000, 3000];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -33,6 +36,18 @@ const retryable = (status: number | null | undefined) => status == null || statu
 export async function sendMail(message: MailMessage): Promise<MailResult> {
   const recipients = Array.isArray(message.to) ? message.to : [message.to];
   if (recipients.length === 0) return { sent: false };
+
+  // Development with a local catcher: deliver to the real recipients, since nothing leaves the machine.
+  if (smtp) {
+    try {
+      const info = await smtp.sendMail({ from: env.MAIL_FROM, to: recipients, subject: message.subject, html: message.html, text: message.text });
+      logger.info({ emailId: info.messageId, to: recipients, subject: message.subject }, "Email sent (dev SMTP)");
+      return { sent: true, id: info.messageId };
+    } catch (err) {
+      logger.error({ err, to: recipients, subject: message.subject }, "Email not sent (dev SMTP: is Mailpit running?)");
+      return { sent: false };
+    }
+  }
 
   // Development: route everything to one inbox, keeping the intended recipient visible.
   const redirect = !isProd && env.MAIL_REDIRECT_TO ? env.MAIL_REDIRECT_TO : null;
