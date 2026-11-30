@@ -6,7 +6,7 @@ import { deleteFile, saveFile } from "../../utils/file-storage.js";
 import { logger } from "../../utils/logger.js";
 import { sendMail } from "../../utils/mailer.js";
 import { recordAudit } from "../audit/audit.service.js";
-import { createRequestFolder } from "../document-folders/document-folder.service.js";
+import { requestFolderName } from "../document-folders/document-folder.service.js";
 import * as folderRepo from "../document-folders/document-folder.repository.js";
 import * as docRepo from "../documents/document.repository.js";
 import { notifyDocumentRequested } from "../notifications/notification.service.js";
@@ -45,7 +45,10 @@ export async function requestFromClient(actor: AuthUser, f: FilingRow, input: { 
   if (f.request_id && f.request_status === "open") throw AppError.conflict("A document request is already open for this filing");
   const dueDate = input.due_date ?? defaultRequestDue(f.due_date);
   const requestId = await withTransaction(async (conn) => {
-    const folderId = await createRequestFolder({ clientId: f.client_id, period: periodOf(f.period_label) ?? f.period_end.slice(0, 7), taskTitle: "Compliance", description: input.description, userId: actor.id }, conn);
+    // Everything for a filing sits together: Compliance / <filing> / <request> (the proof goes in Compliance / <filing>).
+    const parentId = await proofFolder(f.client_id, ruleName(f.rule_code), actor.id, conn);
+    const name = requestFolderName(`${f.period_label} – ${input.description}`);
+    const folderId = (await folderRepo.siblingNamed(f.client_id, parentId, name, conn))?.id ?? (await folderRepo.insertFolder({ clientId: f.client_id, parentId, name, userId: actor.id, staff: true }, conn));
     // Compliance requests aren't tied to a task; the column allows that.
     const id = await docRepo.insertRequest({ client_id: f.client_id, task_id: null as unknown as number, description: input.description, period: periodOf(f.period_label), due_date: dueDate }, actor.id, folderId, conn);
     await execute(`UPDATE compliance_filings SET request_id = ?, status = 'waiting_client' WHERE id = ?`, [id, f.id], conn);
