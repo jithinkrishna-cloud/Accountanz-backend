@@ -14,6 +14,8 @@ export const filingListQuerySchema = z.object({
   handled_by: z.enum(["team", "client"]).optional(),
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
 });
 export type FilingListQuery = z.infer<typeof filingListQuerySchema>;
 

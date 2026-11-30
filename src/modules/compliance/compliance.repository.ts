@@ -155,10 +155,12 @@ export interface FilingQuery {
   handled_by?: HandledBy;
   from?: string;
   to?: string;
-  limit: number;
+  page: number;
+  pageSize: number;
 }
 
-export function listFilings(q: FilingQuery) {
+/** One page of filings (earliest due first) and how many match in total. */
+export async function listFilings(q: FilingQuery) {
   const where = [q.scope.sql];
   const params: Param[] = [...q.scope.params];
   if (q.client_id) (where.push("f.client_id = ?"), params.push(q.client_id));
@@ -177,7 +179,12 @@ export function listFilings(q: FilingQuery) {
     case "filed_month": where.push("f.status = 'filed' AND f.filed_on >= DATE_FORMAT(CURDATE(), '%Y-%m-01')"); break;
     case "all": break;
   }
-  return query<FilingRow>(`${FILING_SELECT} WHERE ${where.join(" AND ")} ORDER BY f.due_date, client_name, f.rule_code LIMIT ?`, [...params, q.limit]);
+  const whereSql = where.join(" AND ");
+  const [items, total] = await Promise.all([
+    query<FilingRow>(`${FILING_SELECT} WHERE ${whereSql} ORDER BY f.due_date, client_name, f.rule_code, f.id LIMIT ? OFFSET ?`, [...params, q.pageSize, (q.page - 1) * q.pageSize]),
+    queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM compliance_filings f JOIN clients c ON c.id = f.client_id WHERE ${whereSql}`, params),
+  ]);
+  return { items, total: Number(total?.n ?? 0) };
 }
 
 /** Counts for the tiles, within the caller's clients. */

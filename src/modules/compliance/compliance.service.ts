@@ -121,13 +121,16 @@ export async function listFilings(actor: AuthUser, q: FilingListQuery) {
   const scope = clientScope(actor, "f.client_id");
   const rule_codes = q.authority ? RULES.filter((r) => r.authority === q.authority).map((r) => r.code) : undefined;
   const assignee_id = q.mine ? actor.id : q.assignee_id;
-  const [rows, s] = await Promise.all([
-    repo.listFilings({ scope, client_id: q.client_id, status: q.status, view: q.view, rule_codes, assignee_id, handled_by: q.handled_by, from: q.from, to: q.to, limit: 500 }),
+  const [page, s] = await Promise.all([
+    repo.listFilings({ scope, client_id: q.client_id, status: q.status, view: q.view, rule_codes, assignee_id, handled_by: q.handled_by, from: q.from, to: q.to, page: q.page, pageSize: q.pageSize }),
     repo.summary(scope, q.client_id ? { sql: "f.client_id = ?", params: [q.client_id] } : q.mine ? { sql: "f.assignee_id = ?", params: [actor.id] } : { sql: "1 = 1", params: [] }),
   ]);
   const n = (v: string | undefined) => Number(v ?? 0);
   return {
-    items: rows.map(toView),
+    items: page.items.map(toView),
+    total: page.total,
+    page: q.page,
+    pageSize: q.pageSize,
     summary: { overdue: n(s?.overdue), week: n(s?.week), waiting: n(s?.waiting), filed_month: n(s?.filed_month), open: n(s?.open), unassigned: n(s?.unassigned) },
   };
 }
