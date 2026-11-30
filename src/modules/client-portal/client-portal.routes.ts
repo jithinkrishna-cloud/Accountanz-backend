@@ -14,6 +14,7 @@ import { messageParam } from "../communication/communication.validation.js";
 import { companyTaxDetailsSchema } from "../clients/client.validation.js";
 import * as compliance from "../compliance/compliance.service.js";
 import { fileSchema, type FileInput } from "../compliance/compliance.validation.js";
+import { proofUpload } from "../compliance/compliance.routes.js";
 import { AppError } from "../../utils/app-error.js";
 import { approvalDecisionSchema, clientTaskSchema, meetingRequestSchema, newThreadSchema, portalBranchSchema, portalClientUpdateSchema, portalFinancialProfileSchema, portalServicesSchema, portalStakeholderParams, portalStakeholderSchema, replySchema, settingsSchema, tasksQuerySchema, uploadMetaSchema } from "./client-portal.validation.js";
 import { startInvoicePayment } from "../payments/easebuzz/easebuzz.service.js";
@@ -74,6 +75,12 @@ clientPortalRoutes.post("/compliance/:id/file", validate({ params: idParam, body
   const ctx = res.locals.client as ClientContext;
   if (ctx.role !== "owner") throw AppError.forbidden("Only the company owner can record filings");
   res.json(await compliance.clientFile(req.user!, ctx.clientId, (res.locals.params as IdParam).id, req.body as FileInput));
+});
+clientPortalRoutes.post("/compliance/:id/proof", validate({ params: idParam }), proofUpload(), async (req, res) => {
+  const ctx = res.locals.client as ClientContext;
+  if (ctx.role !== "owner") throw AppError.forbidden("Only the company owner can record filings");
+  if (!req.file) throw new AppError("VALIDATION_ERROR", "Choose a file");
+  res.json(await compliance.clientAddProof(req.user!, ctx.clientId, (res.locals.params as IdParam).id, req.file));
 });
 // "Pay now": returns the Easebuzz checkout URL for the invoice's remaining balance.
 clientPortalRoutes.post("/invoices/:id/pay", validate({ params: idParam }), async (req, res) => {

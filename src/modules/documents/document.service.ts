@@ -9,6 +9,7 @@ import { listFoldersForClients } from "../document-folders/document-folder.repos
 import { assertStaffFolder, canSeeDocument, createRequestFolder, documentVisibility, folderPaths, moveDocument } from "../document-folders/document-folder.service.js";
 import type { MoveDocumentInput } from "../document-folders/document-folder.validation.js";
 import { queueOnUpload } from "../ocr/ocr.service.js";
+import { onRequestCancelled } from "../compliance/compliance.documents.js";
 import * as repo from "./document.repository.js";
 import type { DocumentRow, DocumentStatus } from "./document.types.js";
 import type { CreateRequestInput, DocumentListQuery, RequestListQuery, StaffUploadInput } from "./document.validation.js";
@@ -120,5 +121,6 @@ export async function cancelRequest(actor: AuthUser, id: number) {
     await repo.cancelRequest(id, conn);
     await recordAudit(actor, { action: "Document request cancelled", entityType: "DocumentRequest", entityId: id, clientId: existing.client_id, details: existing.description }, conn);
   });
+  await onRequestCancelled(id, actor);
   return (await repo.findRequest(id))!;
 }

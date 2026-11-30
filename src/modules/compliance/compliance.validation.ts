@@ -36,7 +36,16 @@ export const fileSchema = z.object({
   filed_on: z.iso.date("Pick the filing date").refine((d) => d <= new Date().toISOString().slice(0, 10), "Filing date can't be in the future"),
   amount_paid: z.coerce.number().min(0).max(9_999_999_999).nullable().optional(),
   notes: optionalText(1000),
+  /** Required when no proof file is attached: why it isn't available yet. */
+  proof_pending_reason: optionalText(255),
 });
+
+/** "Waiting on client" with a document request. Due date defaults to 5 days before the filing. */
+export const requestDocumentsSchema = z.object({
+  description: z.string().trim().min(3, "Describe what you need").max(500),
+  due_date: z.iso.date("Pick a date").refine((d) => d >= new Date().toISOString().slice(0, 10), "Pick today or later").nullable().optional(),
+});
+export type RequestDocumentsInput = z.infer<typeof requestDocumentsSchema>;
 export type FileInput = z.infer<typeof fileSchema>;
 
 export const settingsSchema = z.object({

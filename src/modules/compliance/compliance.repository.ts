@@ -102,6 +102,11 @@ export interface FilingRow {
   amount_paid: string | null;
   request_id: number | null;
   request_status: string | null;
+  request_description: string | null;
+  request_due_date: string | null;
+  proof_document_id: number | null;
+  proof_file_name: string | null;
+  proof_pending_reason: string | null;
   notes: string | null;
   updated_at: string;
 }
@@ -110,9 +115,11 @@ const FILING_SELECT = `
   SELECT f.id, f.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, f.rule_code, f.period_label, f.period_start, f.period_end,
          f.due_date, f.original_due_date, f.due_change_reason, f.status, f.handled_by, f.assignee_id, a.full_name AS assignee_name,
          f.filed_on, f.filed_by, fb.full_name AS filed_by_name, f.acknowledgement_no, f.amount_paid, f.request_id, r.status AS request_status,
+         r.description AS request_description, r.due_date AS request_due_date, f.proof_document_id, pd.file_name AS proof_file_name, f.proof_pending_reason,
          f.notes, f.updated_at
     FROM compliance_filings f JOIN clients c ON c.id = f.client_id
-    LEFT JOIN users a ON a.id = f.assignee_id LEFT JOIN users fb ON fb.id = f.filed_by LEFT JOIN document_requests r ON r.id = f.request_id`;
+    LEFT JOIN users a ON a.id = f.assignee_id LEFT JOIN users fb ON fb.id = f.filed_by LEFT JOIN document_requests r ON r.id = f.request_id
+    LEFT JOIN documents pd ON pd.id = f.proof_document_id`;
 
 export const findFiling = (id: number, db: Db = pool) => queryOne<FilingRow>(`${FILING_SELECT} WHERE f.id = ?`, [id], db);
 

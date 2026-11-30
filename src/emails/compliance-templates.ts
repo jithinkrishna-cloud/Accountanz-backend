@@ -71,3 +71,21 @@ export function filingFiledEmail(d: { recipientName: string; filing: FilingRef; 
     text: plainText(`Hi ${d.recipientName},`, `Your accounting team has filed ${f.ruleName} for ${f.periodLabel} on ${date(d.filedOn)}. Acknowledgement: ${d.acknowledgementNo}.`, `See your compliance: ${url}`),
   };
 }
+
+export function documentsReceivedForFilingEmail(d: { recipientName: string; filing: FilingRef }): EmailContent {
+  const f = d.filing;
+  const url = appUrl("/team/compliance");
+  return {
+    subject: `Documents received for ${f.ruleName} (${f.clientName})`,
+    html: layout({
+      title: "The client sent what you asked for",
+      preheader: `${f.clientName} · ${f.ruleName} ${f.periodLabel} · due ${date(f.dueDate)}`,
+      body:
+        paragraph(`Hi ${d.recipientName},`) +
+        paragraph(`${f.clientName} sent the documents requested for ${f.ruleName} (${f.periodLabel}). The filing is back in progress.`) +
+        facts([["Client", f.clientName], ["Filing", f.ruleName], ["Period", f.periodLabel], ["Due", date(f.dueDate)]]) +
+        button("Open Compliance", url),
+    }),
+    text: plainText(`Hi ${d.recipientName},`, `${f.clientName} sent the documents requested for ${f.ruleName} (${f.periodLabel}, due ${date(f.dueDate)}). The filing is back in progress.`, `Open Compliance: ${url}`),
+  };
+}

@@ -16,6 +16,7 @@ import { findPackageById, listPackages } from "../packages/package.repository.js
 import * as repo from "./client-portal.repository.js";
 import { NOTIFICATION_PREFS, type ClientContext, type NotificationPrefs } from "./client-portal.types.js";
 import { queueOnUpload } from "../ocr/ocr.service.js";
+import { onRequestFulfilled } from "../compliance/compliance.documents.js";
 import type { ApprovalDecisionInput, MeetingRequestInput, NewThreadInput, SettingsInput, UploadMeta } from "./client-portal.validation.js";
 
 const currentPeriod = () => {
@@ -144,6 +145,7 @@ export async function uploadDocument(actor: AuthUser, ctx: ClientContext, meta: 
       return { id, request };
     });
     await queueOnUpload({ id: result.id, client_id: ctx.clientId, category: meta.category, mime_type: file.mimetype });
+    if (result.request) await onRequestFulfilled(result.request.id, actor);
     if (result.request) void notifyDocumentReceived(result.request.requested_by, { clientName: ctx.clientName, fileName: file.originalname, request: result.request.description, documentId: result.id });
     return { id: result.id, fulfilled_request: result.request?.id ?? null };
   } catch (err) {
@@ -177,6 +179,7 @@ export async function attachExistingDocument(actor: AuthUser, ctx: ClientContext
     await recordAudit(actor, { action: "Document sent for request", entityType: "Document", entityId: id, clientId: ctx.clientId, details: `${doc.file_name} for "${request.description}" (from Document Centre)` }, conn);
     return { id, request, fileName: doc.file_name };
   });
+  await onRequestFulfilled(result.request.id, actor);
   void notifyDocumentReceived(result.request.requested_by, { clientName: ctx.clientName, fileName: result.fileName, request: result.request.description, documentId: result.id });
   return { id: result.id, fulfilled_request: result.request.id };
 }

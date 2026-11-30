@@ -7,7 +7,8 @@ import { recordAudit } from "../audit/audit.service.js";
 import { addDays, AUTHORITY_LABELS, RULE_BY_CODE, RULES, type ComplianceProfile, type Rule } from "./compliance.rules.js";
 import * as repo from "./compliance.repository.js";
 import { notifyFiled, runReminders } from "./compliance.reminders.js";
-import type { FileInput, FilingListQuery, FilingUpdateInput, SettingsInput } from "./compliance.validation.js";
+import type { FileInput, FilingListQuery, FilingUpdateInput, RequestDocumentsInput, SettingsInput } from "./compliance.validation.js";
+import { requestFromClient, storeProof } from "./compliance.documents.js";
 
 /**
  * Compliance calendar. Which filings a client has comes from their registrations (compliance.rules); a generator
@@ -200,8 +201,9 @@ export async function updateFiling(actor: AuthUser, id: number, input: FilingUpd
 export async function fileFiling(actor: AuthUser, id: number, input: FileInput) {
   const f = await requireFiling(actor, id);
   if (f.status === "not_applicable") throw AppError.conflict("This filing is marked not applicable");
+  assertProof(f, input);
   await withTransaction(async (conn) => {
-    await repo.updateFiling(id, { status: "filed", filed_on: input.filed_on, filed_by: actor.id, acknowledgement_no: input.acknowledgement_no, amount_paid: input.amount_paid ?? null, ...(input.notes ? { notes: input.notes } : {}) }, conn);
+    await repo.updateFiling(id, { status: "filed", filed_on: input.filed_on, filed_by: actor.id, acknowledgement_no: input.acknowledgement_no, amount_paid: input.amount_paid ?? null, proof_pending_reason: f.proof_document_id ? null : input.proof_pending_reason!, ...(input.notes ? { notes: input.notes } : {}) }, conn);
     await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId: f.client_id, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no}` }, conn);
   });
   await notifyFiled(f, input.acknowledgement_no, input.filed_on);
@@ -262,8 +264,9 @@ export async function clientFile(actor: AuthUser, clientId: number, id: number, 
   if (!f || f.client_id !== clientId) throw AppError.notFound("Filing");
   if (f.handled_by !== "client") throw AppError.conflict("Your accounting team files this one");
   if (!isOpen(f.status)) throw AppError.conflict("This filing is already closed");
+  assertProof(f, input);
   await withTransaction(async (conn) => {
-    await repo.updateFiling(id, { status: "filed", filed_on: input.filed_on, filed_by: actor.id, acknowledgement_no: input.acknowledgement_no, amount_paid: input.amount_paid ?? null }, conn);
+    await repo.updateFiling(id, { status: "filed", filed_on: input.filed_on, filed_by: actor.id, acknowledgement_no: input.acknowledgement_no, amount_paid: input.amount_paid ?? null, proof_pending_reason: f.proof_document_id ? null : input.proof_pending_reason! }, conn);
     await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no} (by the client)` }, conn);
   });
   return clientView(clientId);
@@ -274,4 +277,35 @@ export async function firmCounts() {
   const s = await repo.summary({ sql: "1 = 1", params: [] }, { sql: "1 = 1", params: [] });
   const n = (v: string | undefined) => Number(v ?? 0);
   return { overdue: n(s?.overdue), week: n(s?.week), waiting: n(s?.waiting), unassigned: n(s?.unassigned), filed_month: n(s?.filed_month) };
+}
+
+/** No silent "filed": either a proof file is attached, or the reason it isn't available yet is given. */
+function assertProof(f: repo.FilingRow, input: FileInput) {
+  if (f.proof_document_id || input.proof_pending_reason) return;
+  const message = "Attach the proof (acknowledgement or challan), or say why it isn't available yet";
+  throw new AppError("VALIDATION_ERROR", message, { fieldErrors: { proof_pending_reason: [message] } });
+}
+
+/** "Waiting on client" with a real document request (the client gets it in Document Requests). */
+export async function requestDocuments(actor: AuthUser, id: number, input: RequestDocumentsInput) {
+  const f = await requireFiling(actor, id);
+  await requestFromClient(actor, f, { description: input.description, due_date: input.due_date ?? null });
+  return getFiling(actor, id);
+}
+
+/** Staff attach proof (before or after marking filed). */
+export async function addProof(actor: AuthUser, id: number, file: Express.Multer.File) {
+  const f = await requireFiling(actor, id);
+  if (f.status === "not_applicable") throw AppError.conflict("This filing is marked not applicable");
+  await storeProof(actor, f, file);
+  return getFiling(actor, id);
+}
+
+/** A company owner attaches proof for a filing they handle. */
+export async function clientAddProof(actor: AuthUser, clientId: number, id: number, file: Express.Multer.File) {
+  const f = await repo.findFiling(id);
+  if (!f || f.client_id !== clientId) throw AppError.notFound("Filing");
+  if (f.handled_by !== "client") throw AppError.conflict("Your accounting team files this one");
+  await storeProof(actor, f, file);
+  return clientView(clientId);
 }

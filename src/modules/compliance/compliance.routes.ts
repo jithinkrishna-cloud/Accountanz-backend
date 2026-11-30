@@ -1,7 +1,12 @@
 import { Router, type Request, type Response } from "express";
 import { idParam, validate, type IdParam } from "../../middleware/validate.js";
+import { singleFile } from "../../middleware/upload.js";
 import * as service from "./compliance.service.js";
-import { fileSchema, filingListQuerySchema, filingUpdateSchema, settingsSchema, type FileInput, type FilingListQuery, type FilingUpdateInput, type SettingsInput } from "./compliance.validation.js";
+import { AppError } from "../../utils/app-error.js";
+import { fileSchema, filingListQuerySchema, filingUpdateSchema, requestDocumentsSchema, settingsSchema, type FileInput, type FilingListQuery, type FilingUpdateInput, type RequestDocumentsInput, type SettingsInput } from "./compliance.validation.js";
+
+/** Proof of filing: acknowledgement PDF, challan or screenshot. */
+export const proofUpload = () => singleFile("file", { maxMb: 10, extensions: ["pdf", "png", "jpg", "jpeg", "webp"], label: "Proof" });
 
 /** Mounted at /api/admin/compliance and /api/team/compliance; the service applies each user's client access. */
 export const complianceRoutes = Router();
@@ -25,4 +30,11 @@ complianceRoutes.patch("/:id", validate({ params: idParam, body: filingUpdateSch
 });
 complianceRoutes.post("/:id/file", validate({ params: idParam, body: fileSchema }), async (req, res) => {
   res.json(await service.fileFiling(req.user!, id(res), req.body as FileInput));
+});
+complianceRoutes.post("/:id/request", validate({ params: idParam, body: requestDocumentsSchema }), async (req, res) => {
+  res.json(await service.requestDocuments(req.user!, id(res), req.body as RequestDocumentsInput));
+});
+complianceRoutes.post("/:id/proof", validate({ params: idParam }), proofUpload(), async (req, res) => {
+  if (!req.file) throw new AppError("VALIDATION_ERROR", "Choose a file");
+  res.json(await service.addProof(req.user!, id(res), req.file));
 });
