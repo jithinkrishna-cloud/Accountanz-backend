@@ -1,6 +1,8 @@
 import { env } from "../../config/env.js";
 import { AppError } from "../../utils/app-error.js";
 import { clientScope, isAdmin, requireClientAccess } from "../access/client-access.js";
+import { CLIENT_ROLES } from "../../types/auth.types.js";
+import { queryOne } from "../../database/connection.js";
 import { recordAudit } from "../audit/audit.service.js";
 import * as commRepo from "../communication/communication.repository.js";
 import type { MeetingListQuery } from "../communication/communication.validation.js";
@@ -14,6 +16,14 @@ export const listMeetings = (actor: import("../../types/auth.types.js").AuthUser
 async function requireMeeting(actor: import("../../types/auth.types.js").AuthUser, id: number) {
   const meeting = await repo.findMeeting(id);
   if (!meeting) throw AppError.notFound("Meeting");
+  if ((CLIENT_ROLES as readonly string[]).includes(actor.role)) {
+    const m = await queryOne<{ ok: 1 }>(
+      `SELECT 1 AS ok FROM client_users cu JOIN clients c ON c.id = cu.client_id WHERE cu.user_id = ? AND cu.client_id = ? AND c.status <> 'exited' LIMIT 1`,
+      [actor.id, meeting.client_id],
+    );
+    if (!m) throw AppError.notFound("Meeting");
+    return meeting;
+  }
   await requireClientAccess(actor, meeting.client_id, "Meeting");
   return meeting;
 }
