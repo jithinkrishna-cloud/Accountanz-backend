@@ -10,16 +10,20 @@ export const thread = async (req: Request, res: Response) => void res.json(await
 export const startThread = async (req: Request, res: Response) => void res.status(201).json(await service.startThread(req.user!, req.body as NewThreadInput));
 export const reply = async (req: Request, res: Response) => {
   const b = req.body as ReplyInput;
-  res.status(201).json(await service.reply(req.user!, id(res), b.body, b.mentions));
+  res.status(201).json(await service.reply(req.user!, id(res), b.body, b.mentions, b.tasks));
 };
 export const editMessage = async (req: Request, res: Response) => {
   const p = res.locals.params as MessageParam;
   const b = req.body as ReplyInput;
-  res.json(await service.editMessage(req.user!, p.id, p.messageId, b.body, b.mentions));
+  res.json(await service.editMessage(req.user!, p.id, p.messageId, b.body, b.mentions, b.tasks));
 };
 export const mentionable = async (req: Request, res: Response) => {
   const q = res.locals.query as MentionableQuery;
   res.json({ items: await service.listMentionable(req.user!, q.client_id, q.visibility) });
+};
+export const taskRefs = async (req: Request, res: Response) => {
+  const q = res.locals.query as MentionableQuery;
+  res.json({ items: await service.listTaskRefs(req.user!, q.client_id, q.visibility) });
 };
 export const meetings = async (req: Request, res: Response) => void res.json(await service.listMeetings(req.user!, res.locals.query as MeetingListQuery));
 export const schedule = async (req: Request, res: Response) => void res.status(201).json(await service.scheduleMeeting(req.user!, req.body as NewMeetingInput));

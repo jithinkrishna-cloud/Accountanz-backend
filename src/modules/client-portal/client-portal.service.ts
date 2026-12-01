@@ -4,7 +4,7 @@ import { AppError } from "../../utils/app-error.js";
 import { deleteFile, openFile, saveFile } from "../../utils/file-storage.js";
 import { recordAudit } from "../audit/audit.service.js";
 import * as meetingRepo from "../communication/communication.repository.js";
-import { editOwnMessage, mentionableFor, messagesWithMentions, resolveMentions } from "../communication/communication.service.js";
+import { editOwnMessage, mentionableFor, messagesWithMentions, resolveMentions, resolveTaskRefs, taskRefsFor } from "../communication/communication.service.js";
 import { notifyApprovalDecided, notifyClientMessage, notifyDocumentReceived, notifyMeetingRequested, notifyMentioned } from "../notifications/notification.service.js";
 import { insertEngagement, updateEngagement as updateEngagementRow } from "../engagements/engagement.repository.js";
 import { acceptByClient } from "../onboarding/onboarding.service.js";
@@ -221,12 +221,17 @@ export async function getMentionable(actor: AuthUser, ctx: ClientContext) {
   return (await mentionableFor(ctx.clientId, "client")).filter((p) => p.user_id !== actor.id).map(({ email: _email, ...p }) => p);
 }
 
+/** Tasks the client can #reference: their own client-visible tasks. */
+export const getTaskRefs = (ctx: ClientContext) => taskRefsFor(ctx.clientId, "client");
+
 export async function startThread(actor: AuthUser, ctx: ClientContext, input: NewThreadInput) {
   const mentioned = await resolveMentions(ctx.clientId, "client", input.mentions, actor.id);
+  const taskIds = await resolveTaskRefs(ctx.clientId, "client", input.tasks);
   const { id, messageId } = await withTransaction(async (conn) => {
     const threadId = await repo.insertThread(ctx.clientId, actor.id, input.subject, conn);
     const mid = await repo.insertMessage(threadId, actor.id, input.body, conn);
     await meetingRepo.saveMentions(mid, mentioned.map((p) => p.user_id), conn);
+    await meetingRepo.saveTaskRefs(mid, taskIds, conn);
     return { id: threadId, messageId: mid };
   });
   void notifyMentioned({ clientId: ctx.clientId, threadId: id, messageId, authorId: actor.id, author: actor.fullName, subject: input.subject, body: input.body, mentioned });
@@ -234,13 +239,15 @@ export async function startThread(actor: AuthUser, ctx: ClientContext, input: Ne
   return getThread(ctx, id);
 }
 
-export async function reply(actor: AuthUser, ctx: ClientContext, threadId: number, body: string, mentionIds: number[] = []) {
+export async function reply(actor: AuthUser, ctx: ClientContext, threadId: number, body: string, mentionIds: number[] = [], taskRefIds: number[] = []) {
   const thread = await repo.findThread(ctx.clientId, threadId);
   if (!thread) throw AppError.notFound("Conversation");
   const mentioned = await resolveMentions(ctx.clientId, "client", mentionIds, actor.id);
+  const taskIds = await resolveTaskRefs(ctx.clientId, "client", taskRefIds);
   const messageId = await withTransaction(async (conn) => {
     const mid = await repo.insertMessage(threadId, actor.id, body, conn);
     await meetingRepo.saveMentions(mid, mentioned.map((p) => p.user_id), conn);
+    await meetingRepo.saveTaskRefs(mid, taskIds, conn);
     return mid;
   });
   const subject = thread.subject ?? "Message";
@@ -250,10 +257,10 @@ export async function reply(actor: AuthUser, ctx: ClientContext, threadId: numbe
 }
 
 /** The author corrects their own message within the edit window (see editOwnMessage). */
-export async function editMessage(actor: AuthUser, ctx: ClientContext, threadId: number, messageId: number, body: string, mentionIds: number[] = []) {
+export async function editMessage(actor: AuthUser, ctx: ClientContext, threadId: number, messageId: number, body: string, mentionIds: number[] = [], taskRefIds: number[] = []) {
   const thread = await repo.findThread(ctx.clientId, threadId);
   if (!thread) throw AppError.notFound("Conversation");
-  await editOwnMessage(actor, { id: thread.id, client_id: ctx.clientId, visibility: "client", subject: thread.subject }, messageId, body, mentionIds);
+  await editOwnMessage(actor, { id: thread.id, client_id: ctx.clientId, visibility: "client", subject: thread.subject }, messageId, body, mentionIds, taskRefIds);
   return getThread(ctx, threadId);
 }
 

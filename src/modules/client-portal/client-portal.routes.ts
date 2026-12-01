@@ -62,6 +62,7 @@ clientPortalRoutes.post("/approvals/:id/decision", validate({ params: idParam, b
 clientPortalRoutes.get("/messages", c.threads);
 clientPortalRoutes.post("/messages", validate({ body: newThreadSchema }), c.startThread);
 clientPortalRoutes.get("/messages/mentionable", c.mentionable);
+clientPortalRoutes.get("/messages/task-refs", c.taskRefs);
 clientPortalRoutes.get("/messages/:id", validate({ params: idParam }), c.thread);
 clientPortalRoutes.post("/messages/:id", validate({ params: idParam, body: replySchema }), c.reply);
 clientPortalRoutes.patch("/messages/:id/:messageId", validate({ params: messageParam, body: replySchema }), c.editMessage);

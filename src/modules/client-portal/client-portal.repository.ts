@@ -5,7 +5,7 @@
 import type { PoolConnection } from "mysql2/promise";
 import { execute, pool, query, queryOne } from "../../database/connection.js";
 import { activeAssignmentSql } from "../access/client-access.js";
-import { MESSAGE_EDIT_SQL, MESSAGE_MENTIONS_SQL } from "../communication/communication.repository.js";
+import { MESSAGE_EDIT_SQL, MESSAGE_MENTIONS_SQL, messageTasksSql } from "../communication/communication.repository.js";
 import type { MessageRow } from "../communication/communication.types.js";
 
 type Db = PoolConnection | typeof pool;
@@ -273,7 +273,7 @@ export const findThread = (clientId: number, id: number) =>
 
 export const threadMessages = (threadId: number) =>
   query<MessageRow>(
-    `SELECT m.id, m.body, m.created_at, ${MESSAGE_EDIT_SQL}, u.full_name AS author, m.author_id, u.portal_role IN ('client_owner', 'client_member') AS from_client, ${MESSAGE_MENTIONS_SQL}
+    `SELECT m.id, m.body, m.created_at, ${MESSAGE_EDIT_SQL}, u.full_name AS author, m.author_id, u.portal_role IN ('client_owner', 'client_member') AS from_client, ${MESSAGE_MENTIONS_SQL}, ${messageTasksSql(true)}
        FROM messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.thread_id = ? ORDER BY m.created_at, m.id`,
     [threadId],
   );

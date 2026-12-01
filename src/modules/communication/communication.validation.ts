@@ -5,6 +5,8 @@ import { MEETING_REQUEST_STATUSES, THREAD_VISIBILITIES } from "./communication.t
 const body = z.string().trim().min(1, "Write a message").max(5000, "Keep messages under 5000 characters");
 /** People @mentioned in the message (checked against who can be mentioned on the client). */
 export const mentionsSchema = z.array(z.coerce.number().int().positive()).max(20).default([]);
+/** Tasks #referenced in the message (checked against the conversation's client and who can see the thread). */
+export const taskRefsSchema = z.array(z.coerce.number().int().positive()).max(10).default([]);
 
 export const threadListQuerySchema = listQuerySchema.extend({
   client_id: z.coerce.number().int().positive().optional(),
@@ -13,6 +15,7 @@ export const threadListQuerySchema = listQuerySchema.extend({
   mentioned: z.literal("1").optional(),
 });
 
+/** A client's conversation of one visibility: who can be @mentioned (/mentionable) or which tasks #referenced (/task-refs). */
 export const mentionableQuerySchema = z.object({
   client_id: z.coerce.number().int().positive(),
   visibility: z.enum(THREAD_VISIBILITIES).default("client"),
@@ -25,9 +28,10 @@ export const newThreadSchema = z.object({
   subject: z.string().trim().min(2, "Add a subject").max(200),
   body,
   mentions: mentionsSchema,
+  tasks: taskRefsSchema,
 });
 
-export const replySchema = z.object({ body, mentions: mentionsSchema });
+export const replySchema = z.object({ body, mentions: mentionsSchema, tasks: taskRefsSchema });
 
 /** A message inside a thread: /threads/:id/messages/:messageId. */
 export const messageParam = z.object({ id: z.coerce.number().int().positive(), messageId: z.coerce.number().int().positive() });

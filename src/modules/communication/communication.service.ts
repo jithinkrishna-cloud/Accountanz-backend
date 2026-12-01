@@ -6,6 +6,7 @@ import { clientScope, isAdmin, requireClientAccess } from "../access/client-acce
 import { recordAudit } from "../audit/audit.service.js";
 import { notifyMeetingCancelled, notifyMeetingRequestDeclined, notifyMeetingScheduled, notifyMentioned, notifyTeamMessage } from "../notifications/notification.service.js";
 import * as repo from "./communication.repository.js";
+import type { TaskRef } from "./communication.types.js";
 import type { MeetingListQuery, MeetingRequestListQuery, NewMeetingInput, NewThreadInput, ThreadListQuery } from "./communication.validation.js";
 
 /**
@@ -21,9 +22,9 @@ async function requireThread(actor: AuthUser, id: number) {
   return thread;
 }
 
-/** Messages with their @mentions as an array (never null). */
-export const messagesWithMentions = <M extends { mentions: { user_id: number; full_name: string }[] | null }>(rows: M[]) =>
-  rows.map((m) => ({ ...m, mentions: m.mentions ?? [] }));
+/** Messages with their @mentions and #task references as arrays (never null). */
+export const messagesWithMentions = <M extends { mentions: { user_id: number; full_name: string }[] | null; tasks?: TaskRef[] | null }>(rows: M[]) =>
+  rows.map((m) => ({ ...m, mentions: m.mentions ?? [], tasks: m.tasks ?? [] }));
 
 export async function getThread(actor: AuthUser, id: number) {
   const thread = await requireThread(actor, id);
@@ -49,13 +50,37 @@ export async function resolveMentions(clientId: number, visibility: "client" | "
   return picked as repo.Mentionable[];
 }
 
+// ── #task references ──
+/** Tasks that can be #referenced: any of the client's tasks in internal threads, only client-visible ones in client threads. */
+export const taskRefsFor = (clientId: number, visibility: "client" | "internal") => repo.referenceableTasks(clientId, visibility === "client");
+
+export async function listTaskRefs(actor: AuthUser, clientId: number, visibility: "client" | "internal") {
+  await requireClientAccess(actor, clientId);
+  return taskRefsFor(clientId, visibility);
+}
+
+/** Keeps the referenced tasks if each belongs to the client and may be shown in this thread. Unknown ids are an error. */
+export async function resolveTaskRefs(clientId: number, visibility: "client" | "internal", ids: number[]) {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return [];
+  const found = await repo.tasksForRefs(clientId, unique, visibility === "client");
+  if (found.length !== unique.length) {
+    throw new AppError("VALIDATION_ERROR", "You can only reference this client's tasks that everyone in the conversation can see", {
+      fieldErrors: { tasks: ["Reference a task from this conversation's client"] },
+    });
+  }
+  return unique;
+}
+
 export async function startThread(actor: AuthUser, input: NewThreadInput) {
   await requireClientAccess(actor, input.client_id);
   const mentioned = await resolveMentions(input.client_id, input.visibility, input.mentions, actor.id);
+  const taskIds = await resolveTaskRefs(input.client_id, input.visibility, input.tasks);
   const { threadId, messageId } = await withTransaction(async (conn) => {
     const tid = await repo.insertThread(input.client_id, input.visibility, input.subject, actor.id, conn);
     const mid = await repo.insertMessage(tid, actor.id, input.body, conn);
     await repo.saveMentions(mid, mentioned.map((p) => p.user_id), conn);
+    await repo.saveTaskRefs(mid, taskIds, conn);
     return { threadId: tid, messageId: mid };
   });
   const message = { clientId: input.client_id, threadId, messageId, authorId: actor.id, author: actor.fullName, subject: input.subject, body: input.body, visibility: input.visibility };
@@ -64,12 +89,14 @@ export async function startThread(actor: AuthUser, input: NewThreadInput) {
   return getThread(actor, threadId);
 }
 
-export async function reply(actor: AuthUser, threadId: number, body: string, mentionIds: number[] = []) {
+export async function reply(actor: AuthUser, threadId: number, body: string, mentionIds: number[] = [], taskRefIds: number[] = []) {
   const thread = await requireThread(actor, threadId);
   const mentioned = await resolveMentions(thread.client_id, thread.visibility, mentionIds, actor.id);
+  const taskIds = await resolveTaskRefs(thread.client_id, thread.visibility, taskRefIds);
   const messageId = await withTransaction(async (conn) => {
     const mid = await repo.insertMessage(threadId, actor.id, body, conn);
     await repo.saveMentions(mid, mentioned.map((p) => p.user_id), conn);
+    await repo.saveTaskRefs(mid, taskIds, conn);
     return mid;
   });
   const message = { clientId: thread.client_id, threadId, messageId, authorId: actor.id, author: actor.fullName, subject: thread.subject ?? "Conversation", body, visibility: thread.visibility };
@@ -88,16 +115,19 @@ export async function editOwnMessage(
   messageId: number,
   body: string,
   mentionIds: number[] = [],
+  taskRefIds: number[] = [],
 ) {
   const message = await repo.findMessage(thread.id, messageId);
   if (!message) throw AppError.notFound("Message");
   if (message.author_id !== actor.id) throw AppError.forbidden("You can only edit your own messages");
   if (!message.editable) throw AppError.conflict(`Messages can only be edited for ${repo.MESSAGE_EDIT_MINUTES} minutes after sending`);
   const mentioned = await resolveMentions(thread.client_id, thread.visibility, mentionIds, actor.id);
+  const taskIds = await resolveTaskRefs(thread.client_id, thread.visibility, taskRefIds);
   const before = await withTransaction(async (conn) => {
     if (!(await repo.updateOwnMessage(thread.id, messageId, actor.id, body, conn))) {
       throw AppError.conflict(`Messages can only be edited for ${repo.MESSAGE_EDIT_MINUTES} minutes after sending`);
     }
+    await repo.replaceTaskRefs(messageId, taskIds, conn);
     return repo.replaceMentions(messageId, mentioned.map((p) => p.user_id), conn);
   });
   await recordAudit(actor, { action: "Message edited", entityType: "Message", entityId: messageId, clientId: thread.client_id, details: thread.subject ?? undefined });
@@ -105,9 +135,9 @@ export async function editOwnMessage(
   void notifyMentioned({ clientId: thread.client_id, threadId: thread.id, messageId, authorId: actor.id, author: actor.fullName, subject: thread.subject ?? "Conversation", body, mentioned: added });
 }
 
-export async function editMessage(actor: AuthUser, threadId: number, messageId: number, body: string, mentionIds: number[] = []) {
+export async function editMessage(actor: AuthUser, threadId: number, messageId: number, body: string, mentionIds: number[] = [], taskRefIds: number[] = []) {
   const thread = await requireThread(actor, threadId);
-  await editOwnMessage(actor, thread, messageId, body, mentionIds);
+  await editOwnMessage(actor, thread, messageId, body, mentionIds, taskRefIds);
   return getThread(actor, threadId);
 }
 

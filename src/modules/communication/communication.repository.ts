@@ -3,7 +3,7 @@ import { execute, query, queryOne, type Param } from "../../database/connection.
 import { offsetOf, type Paged } from "../../utils/pagination.js";
 import { activeAssignmentSql } from "../access/client-access.js";
 import type { Scope } from "../documents/document.repository.js";
-import type { MeetingRequestRow, MeetingRequestStatus, MeetingRow, MessageRow, ThreadRow, ThreadVisibility } from "./communication.types.js";
+import type { MeetingRequestRow, MeetingRequestStatus, MeetingRow, MessageRow, TaskRef, ThreadRow, ThreadVisibility } from "./communication.types.js";
 import type { MeetingListQuery, MeetingRequestListQuery, ThreadListQuery } from "./communication.validation.js";
 
 const CLIENT_AUTHOR = `u.portal_role IN ('client_owner', 'client_member')`;
@@ -39,7 +39,7 @@ export const findThread = (id: number) =>
 
 export const threadMessages = (threadId: number) =>
   query<MessageRow>(
-    `SELECT m.id, m.body, m.created_at, ${MESSAGE_EDIT_SQL}, u.full_name AS author, m.author_id, COALESCE(${CLIENT_AUTHOR}, 0) AS from_client, ${MESSAGE_MENTIONS_SQL}
+    `SELECT m.id, m.body, m.created_at, ${MESSAGE_EDIT_SQL}, u.full_name AS author, m.author_id, COALESCE(${CLIENT_AUTHOR}, 0) AS from_client, ${MESSAGE_MENTIONS_SQL}, ${messageTasksSql(false)}
        FROM messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.thread_id = ? ORDER BY m.created_at, m.id`,
     [threadId],
   );
@@ -231,3 +231,39 @@ export async function saveMentions(messageId: number, userIds: number[], conn: P
 /** Select-list column: the people a message mentions, as JSON (alias m = messages). */
 export const MESSAGE_MENTIONS_SQL = `(SELECT JSON_ARRAYAGG(JSON_OBJECT('user_id', mm.user_id, 'full_name', mu.full_name))
    FROM message_mentions mm JOIN users mu ON mu.id = mm.user_id WHERE mm.message_id = m.id) AS mentions`;
+
+// ── #task references ──
+/** The client's tasks that can be #referenced: all of them in internal threads, only client-visible ones otherwise. Newest month first. */
+export const referenceableTasks = (clientId: number, clientVisibleOnly: boolean) =>
+  query<TaskRef>(
+    `SELECT t.id, t.title, t.period, t.status FROM tasks t
+      WHERE t.client_id = ? ${clientVisibleOnly ? "AND t.client_visible = 1" : ""}
+      ORDER BY t.period DESC, t.title, t.id LIMIT 300`,
+    [clientId],
+  );
+
+/** The given tasks, if they belong to the client (and are client-visible when asked). */
+export const tasksForRefs = (clientId: number, ids: number[], clientVisibleOnly: boolean) =>
+  ids.length
+    ? query<TaskRef>(
+        `SELECT t.id, t.title, t.period, t.status FROM tasks t
+          WHERE t.client_id = ? AND t.id IN (${ids.map(() => "?").join(", ")}) ${clientVisibleOnly ? "AND t.client_visible = 1" : ""}`,
+        [clientId, ...ids],
+      )
+    : Promise.resolve([]);
+
+export async function saveTaskRefs(messageId: number, taskIds: number[], conn: PoolConnection) {
+  for (const id of taskIds) await execute(`INSERT IGNORE INTO message_task_refs (message_id, task_id) VALUES (?, ?)`, [messageId, id], conn);
+}
+
+export async function replaceTaskRefs(messageId: number, taskIds: number[], conn: PoolConnection) {
+  await execute(`DELETE FROM message_task_refs WHERE message_id = ?`, [messageId], conn);
+  await saveTaskRefs(messageId, taskIds, conn);
+}
+
+/**
+ * Select-list column: the tasks a message #references, as JSON (alias m = messages). `clientVisibleOnly` for the
+ * client portal, so a task hidden from the client after it was referenced doesn't show there.
+ */
+export const messageTasksSql = (clientVisibleOnly: boolean) => `(SELECT JSON_ARRAYAGG(JSON_OBJECT('id', rt.id, 'title', rt.title, 'period', rt.period, 'status', rt.status))
+   FROM message_task_refs mr JOIN tasks rt ON rt.id = mr.task_id WHERE mr.message_id = m.id${clientVisibleOnly ? " AND rt.client_visible = 1" : ""}) AS tasks`;

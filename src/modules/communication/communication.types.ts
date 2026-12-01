@@ -30,6 +30,16 @@ export interface MessageRow {
   author_id: number | null;
   from_client: 0 | 1;
   mentions: { user_id: number; full_name: string }[] | null;
+  /** Tasks the message points to with "#Task title (Mon YYYY)". */
+  tasks: TaskRef[] | null;
+}
+
+/** A task that can be #referenced in a message, or that a message references. */
+export interface TaskRef {
+  id: number;
+  title: string;
+  period: string;
+  status: "todo" | "in_progress" | "submitted" | "returned" | "approved";
 }
 
 export const MEETING_REQUEST_STATUSES = ["pending", "scheduled", "declined", "withdrawn"] as const;

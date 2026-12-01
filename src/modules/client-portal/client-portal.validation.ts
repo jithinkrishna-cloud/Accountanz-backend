@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { optionalText, periodSchema } from "../../utils/zod-helpers.js";
-import { mentionsSchema } from "../communication/communication.validation.js";
+import { mentionsSchema, taskRefsSchema } from "../communication/communication.validation.js";
 import { DOCUMENT_CATEGORIES } from "../documents/document.types.js";
 import { branchBodySchema, financialProfileSchema, portalClientUpdateSchema, stakeholderSchema } from "../clients/client.validation.js";
 import { serviceRequirementsSchema } from "../onboarding/onboarding.validation.js";
@@ -59,9 +59,10 @@ export const newThreadSchema = z.object({
   subject: z.string().trim().min(2, "Add a subject").max(200),
   body: z.string().trim().min(1, "Write a message").max(5000),
   mentions: mentionsSchema,
+  tasks: taskRefsSchema,
 });
 
-export const replySchema = z.object({ body: z.string().trim().min(1, "Write a message").max(5000), mentions: mentionsSchema });
+export const replySchema = z.object({ body: z.string().trim().min(1, "Write a message").max(5000), mentions: mentionsSchema, tasks: taskRefsSchema });
 
 export const MEETING_DURATIONS = [15, 30, 45, 60] as const;
 

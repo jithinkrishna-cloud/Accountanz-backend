@@ -9,6 +9,7 @@ export const communicationRoutes = Router();
 communicationRoutes.get("/threads", validate({ query: threadListQuerySchema }), controller.threads);
 communicationRoutes.post("/threads", validate({ body: newThreadSchema }), controller.startThread);
 communicationRoutes.get("/mentionable", validate({ query: mentionableQuerySchema }), controller.mentionable);
+communicationRoutes.get("/task-refs", validate({ query: mentionableQuerySchema }), controller.taskRefs);
 communicationRoutes.get("/threads/:id", validate({ params: idParam }), controller.thread);
 communicationRoutes.post("/threads/:id/messages", validate({ params: idParam, body: replySchema }), controller.reply);
 communicationRoutes.patch("/threads/:id/messages/:messageId", validate({ params: messageParam, body: replySchema }), controller.editMessage);
