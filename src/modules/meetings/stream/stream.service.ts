@@ -1,0 +1,79 @@
+import { StreamClient } from "@stream-io/node-sdk";
+import { env } from "../../../config/env.js";
+import { logger } from "../../../utils/logger.js";
+
+let streamClient: StreamClient | null = null;
+
+export function streamEnabled() {
+  return Boolean(env.STREAM_API_KEY && env.STREAM_API_SECRET);
+}
+
+export function getStreamClient() {
+  if (!streamEnabled()) throw new Error("Stream is not configured");
+  if (!streamClient) {
+    streamClient = new StreamClient(env.STREAM_API_KEY!, env.STREAM_API_SECRET!, { timeout: 15000 });
+  }
+  return streamClient;
+}
+
+export function generateStreamUserToken(userId: number) {
+  const client = getStreamClient();
+  const iat = Math.floor(Date.now() / 1000) - 60;
+  const exp = iat + 4 * 60 * 60;
+  return client.createToken(String(userId), exp, iat);
+}
+
+const withRetry = async <T,>(fn: () => Promise<T>, label: string, retries = 2, delayMs = 1500) => {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= retries; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) await new Promise((r) => setTimeout(r, delayMs * attempt));
+    }
+  }
+  logger.warn({ err: lastErr, label }, "Stream call failed after retries");
+  throw lastErr;
+};
+
+export async function configureStreamCallTypes() {
+  if (!streamEnabled()) return;
+  const client = getStreamClient();
+  const settings = {
+    recording: { mode: "available" as const, audio_only: false, quality: "1080p" as const },
+  };
+  await withRetry(() => client.video.updateCallType({ name: "default", settings }), "updateCallType(default)");
+  logger.info("Stream default call type configured");
+}
+
+export async function upsertStreamUsers(users: { id: number; name: string }[]) {
+  if (!users.length) return;
+  const client = getStreamClient();
+  await client.upsertUsers(users.map((u) => ({ id: String(u.id), name: u.name })));
+}
+
+export async function ensureMeetingCall(callId: string, createdById: number, memberIds: number[]) {
+  const client = getStreamClient();
+  const call = client.video.call("default", callId);
+  await call.getOrCreate({
+    data: {
+      created_by_id: String(createdById),
+      members: [...new Set(memberIds)].map((id) => ({ user_id: String(id), role: "call_member" })),
+    },
+  });
+  return call;
+}
+
+export async function getCallRecordings(callId: string) {
+  const client = getStreamClient();
+  const call = client.video.call("default", callId);
+  const { recordings } = await call.listRecordings();
+  return recordings ?? [];
+}
+
+export function verifyStreamWebhook(rawBody: string, signature?: string | string[]) {
+  const client = getStreamClient();
+  const sig = Array.isArray(signature) ? signature[0] : signature;
+  return client.verifyWebhook(rawBody, sig ?? "");
+}

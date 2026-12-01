@@ -8,6 +8,7 @@ import { notifyMeetingCancelled, notifyMeetingRequestDeclined, notifyMeetingSche
 import * as repo from "./communication.repository.js";
 import type { TaskRef } from "./communication.types.js";
 import type { MeetingListQuery, MeetingRequestListQuery, NewMeetingInput, NewThreadInput, ThreadListQuery } from "./communication.validation.js";
+import { provisionMeeting } from "../meetings/meeting.service.js";
 
 /**
  * Staff side of client communication. Client threads are the same conversations the client sees in the portal;
@@ -174,12 +175,14 @@ export async function scheduleMeeting(actor: AuthUser, input: NewMeetingInput, a
     if (alsoInTransaction) await alsoInTransaction(meetingId, conn);
     return meetingId;
   });
+  await provisionMeeting(id);
+  const scheduled = (await repo.findMeeting(id))!;
   void notifyMeetingScheduled(id, {
     clientId: input.client_id,
     organiser: actor.fullName,
     title: input.title,
     when: formatWhen(input.starts_at),
-    link: input.meeting_link,
+    link: scheduled.meeting_link ?? input.meeting_link,
     attendees: attendees.filter((a) => a.id !== actor.id).map((a) => ({ email: a.email, name: a.full_name, isClient: a.isClient })),
   });
   return (await repo.findMeeting(id))!;

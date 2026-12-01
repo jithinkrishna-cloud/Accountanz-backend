@@ -46,6 +46,10 @@ const schema = z.object({
   /** Invoice OCR service (base URL incl. /api/v1, and its X-API-Key). Without both, invoices aren't read automatically. */
   OCR_BASE_URL: z.url().optional(),
   OCR_API_KEY: z.string().min(1).optional(),
+  STREAM_API_KEY: z.string().min(1).optional(),
+  STREAM_API_SECRET: z.string().min(1).optional(),
+  STREAM_WEBHOOK_SECRET: z.string().min(1).optional(),
+  NEXT_PUBLIC_STREAM_API_KEY: z.string().min(1).optional(),
 });
 
 const parsed = schema.safeParse(process.env);

@@ -10,6 +10,7 @@ import { CLIENT_ROLES } from "../../types/auth.types.js";
 import * as c from "./client-portal.controller.js";
 import { requireContext } from "./client-portal.service.js";
 import { exploreRoutes } from "../accountant-requests/accountant-request.routes.js";
+import { meetingRoutes as portalMeetingRoutes } from "../meetings/meeting.routes.js";
 import { messageParam } from "../communication/communication.validation.js";
 import { companyTaxDetailsSchema } from "../clients/client.validation.js";
 import * as compliance from "../compliance/compliance.service.js";
@@ -70,6 +71,7 @@ clientPortalRoutes.get("/meetings", c.meetings);
 clientPortalRoutes.get("/meeting-requests", c.meetingRequests);
 clientPortalRoutes.post("/meeting-requests", validate({ body: meetingRequestSchema }), c.requestMeeting);
 clientPortalRoutes.post("/meeting-requests/:id/withdraw", validate({ params: idParam }), c.withdrawMeetingRequest);
+clientPortalRoutes.use("/meetings/video", portalMeetingRoutes);
 clientPortalRoutes.get("/billing", c.billing);
 clientPortalRoutes.get("/compliance", async (_req, res) => void res.json(await compliance.clientView((res.locals.client as ClientContext).clientId)));
 clientPortalRoutes.post("/compliance/:id/file", validate({ params: idParam, body: fileSchema }), async (req, res) => {

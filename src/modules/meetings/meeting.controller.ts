@@ -1,0 +1,45 @@
+import type { Request, Response } from "express";
+import type { AuthUser } from "../../types/auth.types.js";
+import { AppError } from "../../utils/app-error.js";
+import * as service from "./meeting.service.js";
+import { streamEnabled, verifyStreamWebhook } from "./stream/stream.service.js";
+import * as repo from "./meeting.repository.js";
+import { logger } from "../../utils/logger.js";
+
+const user = (req: Request) => req.user as AuthUser;
+const id = (res: Response) => Number((res.locals.params as { id: number }).id);
+
+export const list = async (req: Request, res: Response) => void res.json(await service.listMeetings(user(req), res.locals.query as any));
+export const get = async (req: Request, res: Response) => void res.json(await service.getMeeting(user(req), id(res)));
+export const join = async (req: Request, res: Response) => void res.json(await service.joinMeeting(user(req), id(res)));
+export const resolveJoinToken = async (req: Request, res: Response) => void res.json(await service.resolveJoinToken(user(req), String(req.params.token)));
+export const syncRecording = async (req: Request, res: Response) => void res.json(await service.syncRecording(user(req), id(res)));
+
+export async function webhook(req: Request, res: Response) {
+  if (!streamEnabled()) return void res.status(503).json({ error: "Stream not configured" });
+  const rawBody = (req as Request & { rawBody?: string }).rawBody;
+  if (!rawBody) throw new AppError("VALIDATION_ERROR", "Missing webhook body");
+  const ok = verifyStreamWebhook(rawBody, req.headers["x-signature"]);
+  if (!ok) return void res.status(401).json({ error: "Invalid signature" });
+
+  const event = req.body as { type?: string; call_cid?: string; call_recording?: { url?: string; filename?: string; start_time?: string; end_time?: string } };
+  const callId = event.call_cid?.split(":")[1];
+  const meeting = callId ? await repo.findMeetingByCallId(callId) : null;
+  logger.info({ type: event.type, callId, meetingId: meeting?.id }, "Stream webhook");
+  if (!meeting) return void res.status(200).json({ ok: true });
+
+  if (event.type === "call.recording_started") {
+    await repo.updateRecording(meeting.id, { recording_status: "recording", recording_started_at: new Date().toISOString().slice(0, 19).replace("T", " ") });
+  } else if (event.type === "call.recording_stopped") {
+    await repo.updateRecording(meeting.id, { recording_status: "processing", recording_ended_at: new Date().toISOString().slice(0, 19).replace("T", " ") });
+  } else if (event.type === "call.recording_ready") {
+    await repo.updateRecording(meeting.id, {
+      recording_status: "ready",
+      recording_url: event.call_recording?.url ?? null,
+      recording_filename: event.call_recording?.filename ?? null,
+    });
+  } else if (event.type === "call.recording_failed") {
+    await repo.updateRecording(meeting.id, { recording_status: "failed" });
+  }
+  return void res.status(200).json({ ok: true });
+}

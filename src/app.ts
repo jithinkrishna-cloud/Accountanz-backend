@@ -11,6 +11,7 @@ import { adminRoutes } from "./modules/admin.routes.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
 import { clientPortalRoutes } from "./modules/client-portal/client-portal.routes.js";
 import { easebuzzRoutes } from "./modules/payments/easebuzz/easebuzz.routes.js";
+import { meetingWebhookRoutes } from "./modules/meetings/meeting.webhook.routes.js";
 import { projectRoutes } from "./modules/projects/project.routes.js";
 import { publicRoutes } from "./modules/public/public.routes.js";
 import { teamRoutes } from "./modules/team.routes.js";
@@ -46,6 +47,7 @@ export function createApp() {
     res.json({ status: "ok" });
   });
 
+  app.use("/api/meetings/stream", meetingWebhookRoutes);
   app.use("/api/auth", authRoutes);
   app.use("/api/admin", adminRoutes);
   app.use("/api/team", teamRoutes);
