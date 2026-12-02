@@ -37,6 +37,8 @@ export async function webhook(req: Request, res: Response) {
       recording_status: "ready",
       recording_url: event.call_recording?.url ?? null,
       recording_filename: event.call_recording?.filename ?? null,
+      // The 7-day keep window starts when the recording ends.
+      recording_ended_at: service.toSqlUtc(event.call_recording?.end_time) ?? meeting.recording_ended_at ?? service.toSqlUtc(new Date()),
     });
   } else if (event.type === "call.recording_failed") {
     await repo.updateRecording(meeting.id, { recording_status: "failed" });

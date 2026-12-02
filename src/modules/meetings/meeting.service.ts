@@ -52,7 +52,8 @@ async function ensureStreamForMeeting(meetingId: number) {
   const meetingLink = ownLink ?? `${env.APP_URL}/join/${joinToken}`;
   const attendeeIds = (await repo.meetingAttendeeUserIds(meeting.id)).map((r) => r.user_id).filter(Boolean);
   const memberIds = [meeting.organiser_id, ...attendeeIds].filter((id): id is number => Number.isInteger(id));
-  await upsertStreamUsers(memberIds.map((id) => ({ id, name: `User ${id}` })));
+  const names = new Map((await repo.userNames([...new Set(memberIds)])).map((u) => [u.id, u.full_name]));
+  await upsertStreamUsers([...new Set(memberIds)].map((id) => ({ id, name: names.get(id) ?? `User ${id}` })));
   await ensureMeetingCall(callId, meeting.organiser_id ?? memberIds[0] ?? 0, memberIds);
   await repo.attachStreamCall(meeting.id, callId, joinToken, meetingLink);
   return (await repo.findMeeting(meetingId))!;
@@ -92,20 +93,79 @@ export async function resolveJoinToken(actor: import("../../types/auth.types.js"
   return { meetingId: meeting.id, callId };
 }
 
+/** A Stream timestamp as epoch ms. Stream sends ISO strings in webhooks, but listRecordings gives nanosecond numbers. */
+export const toMs = (v: unknown): number | null => {
+  if (v == null || v === "") return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.getTime();
+  const n = typeof v === "number" || typeof v === "bigint" ? Number(v) : /^\d+$/.test(String(v)) ? Number(v) : NaN;
+  if (!Number.isNaN(n)) return n > 1e17 ? n / 1e6 : n > 1e14 ? n / 1e3 : n > 1e11 ? n : n * 1000; // ns, µs, ms, s
+  const t = new Date(String(v)).getTime();
+  return Number.isNaN(t) ? null : t;
+};
+
+/** A Stream timestamp as a MySQL UTC DATETIME string, or null. */
+export const toSqlUtc = (v: unknown) => {
+  const ms = toMs(v);
+  return ms == null ? null : new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+};
+
+/** Pull the latest recording from Stream (a fresh, signed download link). Staff only: clients never see recordings. */
 export async function syncRecording(actor: import("../../types/auth.types.js").AuthUser, id: number) {
+  if ((CLIENT_ROLES as readonly string[]).includes(actor.role)) throw AppError.forbidden();
   const meeting = await requireMeeting(actor, id);
   if (!meeting.stream_call_id) throw AppError.notFound("Meeting recording");
   const recordings = await getCallRecordings(meeting.stream_call_id);
-  const latest = [...recordings].sort((a: any, b: any) => new Date(b.start_time ?? b.end_time ?? 0).getTime() - new Date(a.start_time ?? a.end_time ?? 0).getTime())[0] as any;
+  const at = (r: any) => toMs(r.start_time ?? r.end_time) ?? 0;
+  const latest = [...recordings].sort((a: any, b: any) => at(b) - at(a))[0] as any;
   if (latest?.url) {
     await repo.updateRecording(meeting.id, {
       recording_status: "ready",
       recording_url: latest.url,
       recording_filename: latest.filename ?? null,
+      recording_started_at: toSqlUtc(latest.start_time) ?? meeting.recording_started_at,
+      recording_ended_at: toSqlUtc(latest.end_time) ?? meeting.recording_ended_at ?? toSqlUtc(new Date()),
     });
   }
   await recordAudit(actor, { action: "Meeting recording synced", entityType: "Meeting", entityId: meeting.id, clientId: meeting.client_id });
   return repo.findMeeting(id);
+}
+
+// ── Room job: every meeting without its own link gets an Accountanz video (Stream) room link ──
+// Scheduling already provisions right away; this catches meetings scheduled while Stream was down or not yet configured.
+
+const ROOM_EVERY_MS = 5 * 60_000;
+let roomTimer: NodeJS.Timeout | null = null;
+let roomRunning = false;
+
+export async function provisionMissingRooms() {
+  if (roomRunning || !streamEnabled()) return 0;
+  roomRunning = true;
+  let done = 0;
+  try {
+    for (const { id } of await repo.meetingsNeedingRoom(20)) if (await provisionMeeting(id)) done += 1;
+    if (done) logger.info({ count: done }, "Video rooms created for meetings without a link");
+  } catch (err) {
+    logger.error({ err }, "Video room pass failed");
+  } finally {
+    roomRunning = false;
+  }
+  return done;
+}
+
+export function startMeetingRoomJob() {
+  if (roomTimer) return;
+  if (!streamEnabled()) {
+    logger.warn("Stream isn't configured (STREAM_API_KEY / STREAM_API_SECRET): meetings without their own link get no video room");
+    return;
+  }
+  void provisionMissingRooms();
+  roomTimer = setInterval(() => void provisionMissingRooms(), ROOM_EVERY_MS);
+  roomTimer.unref();
+}
+
+export function stopMeetingRoomJob() {
+  if (roomTimer) clearInterval(roomTimer);
+  roomTimer = null;
 }
 
 export async function configureStream() {

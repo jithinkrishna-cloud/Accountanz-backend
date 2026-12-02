@@ -45,6 +45,31 @@ export const findMeetingByCallId = (callId: string) =>
 export const meetingAttendeeUserIds = (meetingId: number) =>
   query<{ user_id: number }>(`SELECT user_id FROM meeting_attendees WHERE meeting_id = ? AND user_id IS NOT NULL`, [meetingId]);
 
+/**
+ * This user's meetings starting within `minutes` or already under way: ones they organise or are invited to
+ * (by user id or email). Feeds the "meeting starting" alerts.
+ */
+export const meetingsStartingSoon = (userId: number, email: string, minutes: number) =>
+  query<{ id: number; title: string; starts_at: string; ends_at: string; meeting_link: string | null; client_name: string }>(
+    `SELECT mt.id, mt.title, mt.starts_at, mt.ends_at, mt.meeting_link, COALESCE(c.trade_name, c.legal_name) AS client_name
+       FROM meetings mt JOIN clients c ON c.id = mt.client_id
+      WHERE mt.ends_at > UTC_TIMESTAMP() AND mt.starts_at <= UTC_TIMESTAMP() + INTERVAL ? MINUTE
+        AND (mt.organiser_id = ? OR EXISTS (SELECT 1 FROM meeting_attendees ma WHERE ma.meeting_id = mt.id AND (ma.user_id = ? OR ma.email = ?)))
+      ORDER BY mt.starts_at LIMIT 10`,
+    [minutes, userId, userId, email],
+  );
+
+/** Display names for Stream (so the call shows "Arun Menon", not a number). */
+export const userNames = (ids: number[]) =>
+  ids.length ? query<{ id: number; full_name: string }>(`SELECT id, full_name FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`, ids) : Promise.resolve([]);
+
+/** Meetings that haven't ended, have no link of their own and no video room yet: they get the built-in room. */
+export const meetingsNeedingRoom = (limit: number) =>
+  query<{ id: number }>(
+    `SELECT id FROM meetings WHERE ends_at > UTC_TIMESTAMP() AND stream_call_id IS NULL AND (meeting_link IS NULL OR meeting_link = '') ORDER BY starts_at LIMIT ?`,
+    [limit],
+  );
+
 export async function attachStreamCall(meetingId: number, callId: string, joinToken: string, meetingLink: string, conn?: PoolConnection) {
   await execute(`UPDATE meetings SET stream_call_id = ?, join_token = ?, meeting_link = ? WHERE id = ?`, [callId, joinToken, meetingLink, meetingId], conn);
 }

@@ -88,6 +88,7 @@ export async function replaceMentions(messageId: number, userIds: number[], conn
 const MEETING_SELECT = `
   SELECT mt.id, mt.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, mt.title, mt.starts_at, mt.ends_at,
          mt.meeting_link, mt.organiser_id, u.full_name AS organiser,
+         mt.stream_call_id IS NOT NULL AS has_video_room, mt.recording_status, mt.recording_url, mt.recording_ended_at,
          (SELECT GROUP_CONCAT(ma.email ORDER BY ma.email SEPARATOR ', ') FROM meeting_attendees ma WHERE ma.meeting_id = mt.id) AS attendees
     FROM meetings mt JOIN clients c ON c.id = mt.client_id LEFT JOIN users u ON u.id = mt.organiser_id`;
 

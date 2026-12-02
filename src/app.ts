@@ -13,6 +13,7 @@ import { clientPortalRoutes } from "./modules/client-portal/client-portal.routes
 import { easebuzzRoutes } from "./modules/payments/easebuzz/easebuzz.routes.js";
 import { meetingWebhookRoutes } from "./modules/meetings/meeting.webhook.routes.js";
 import { myMeetingLinkRoutes } from "./modules/meetings/my-meeting-link.routes.js";
+import { myMeetingsRoutes } from "./modules/meetings/my-meetings.routes.js";
 import { projectRoutes } from "./modules/projects/project.routes.js";
 import { publicRoutes } from "./modules/public/public.routes.js";
 import { teamRoutes } from "./modules/team.routes.js";
@@ -27,6 +28,10 @@ export function createApp() {
   // The browser normally talks to the API through the Next.js /api rewrite (same origin);
   // CORS only matters for direct calls during development.
   app.use(cors({ origin: [env.APP_URL, ...env.CORS_ORIGINS], credentials: true }));
+  // Stream webhooks go before the global JSON parser: the signature is checked against the raw body, which that
+  // parser would consume first. The Stream dashboard points at /api/stream/webhook; the older path still works.
+  app.use("/api/stream", meetingWebhookRoutes);
+  app.use("/api/meetings/stream", meetingWebhookRoutes);
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
   app.use(
@@ -48,9 +53,9 @@ export function createApp() {
     res.json({ status: "ok" });
   });
 
-  app.use("/api/meetings/stream", meetingWebhookRoutes);
   app.use("/api/auth", authRoutes);
   app.use("/api/me/meeting-link", myMeetingLinkRoutes);
+  app.use("/api/me/meetings", myMeetingsRoutes);
   app.use("/api/admin", adminRoutes);
   app.use("/api/team", teamRoutes);
   app.use("/api/app", clientPortalRoutes);

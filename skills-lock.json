@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "skills": {
+    "stream": {
+      "source": "GetStream/agent-skills",
+      "sourceType": "github",
+      "skillPath": "skills/stream/SKILL.md",
+      "computedHash": "85f34ec154f5145a865f88616121c9e236376c14d5fab3fc7a10af8f34ec7167"
+    },
+    "stream-docs": {
+      "source": "GetStream/agent-skills",
+      "sourceType": "github",
+      "skillPath": "skills/stream-docs/SKILL.md",
+      "computedHash": "fad215bad6b427a797a79bf4e7415b969b1b8aee15923e8ef78278ec27dd27fd"
+    },
+    "stream-react": {
+      "source": "GetStream/agent-skills",
+      "sourceType": "github",
+      "skillPath": "skills/stream-react/SKILL.md",
+      "computedHash": "8b58ff37050a7027f557b6ad60c95bb7b12aa8545fb0b0c45211ececd74fb654"
+    }
+  }
+}
