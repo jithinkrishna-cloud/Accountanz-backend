@@ -102,6 +102,49 @@ export const markLiveJoined = (meetingId: number, sessionId: string, userId: num
 export const markLiveEnded = (meetingId: number, sessionId: string | null) =>
   execute(`UPDATE meetings SET live_ended_at = UTC_TIMESTAMP() WHERE id = ? AND (? IS NULL OR live_session_id <=> ?)`, [meetingId, sessionId, sessionId]);
 
+// ── Web Push claims: each UPDATE succeeds for exactly one caller, so a reminder / live alert is pushed once ──
+
+/** Meetings starting within `minutes` whose reminder wasn't pushed for this start time (a moved meeting gets a new one). */
+export const meetingsDueReminder = (minutes: number) =>
+  query<{ id: number; title: string; starts_at: string; meeting_link: string | null; client_name: string }>(
+    `SELECT mt.id, mt.title, mt.starts_at, mt.meeting_link, COALESCE(c.trade_name, c.legal_name) AS client_name
+       FROM meetings mt JOIN clients c ON c.id = mt.client_id
+      WHERE mt.starts_at > UTC_TIMESTAMP() AND mt.starts_at <= UTC_TIMESTAMP() + INTERVAL ? MINUTE
+        AND NOT (mt.reminder_pushed_for <=> mt.starts_at)
+        AND NOT (mt.live_session_id IS NOT NULL AND mt.live_ended_at IS NULL)
+      LIMIT 50`,
+    [minutes],
+  );
+
+export const claimReminderPush = async (meetingId: number) =>
+  (await execute(`UPDATE meetings SET reminder_pushed_for = starts_at WHERE id = ? AND NOT (reminder_pushed_for <=> starts_at)`, [meetingId])).affectedRows === 1;
+
+/** The call is live and its first joiner is known, and this live period wasn't announced yet: claim it. */
+export const claimLivePush = async (meetingId: number) =>
+  (
+    await execute(
+      `UPDATE meetings SET live_pushed_for = live_started_at
+        WHERE id = ? AND live_session_id IS NOT NULL AND live_ended_at IS NULL AND live_started_by IS NOT NULL
+          AND NOT (live_pushed_for <=> live_started_at)`,
+      [meetingId],
+    )
+  ).affectedRows === 1;
+
+export const liveStarter = (meetingId: number) =>
+  queryOne<{ live_started_by: number; live_by_name: string | null }>(
+    `SELECT mt.live_started_by, u.full_name AS live_by_name FROM meetings mt LEFT JOIN users u ON u.id = mt.live_started_by WHERE mt.id = ?`,
+    [meetingId],
+  );
+
+/** Everyone invited who has an account: the organiser, and attendees matched by user id or email. */
+export const meetingRecipients = (meetingId: number) =>
+  query<{ id: number; portal_role: string }>(
+    `SELECT DISTINCT u.id, u.portal_role FROM users u
+      WHERE u.id = (SELECT organiser_id FROM meetings WHERE id = ?)
+         OR EXISTS (SELECT 1 FROM meeting_attendees ma WHERE ma.meeting_id = ? AND (ma.user_id = u.id OR ma.email = u.email))`,
+    [meetingId, meetingId],
+  );
+
 /** Display names for Stream (so the call shows "Arun Menon", not a number). */
 export const userNames = (ids: number[]) =>
   ids.length
@@ -126,4 +169,20 @@ export const updateRecording = (meetingId: number, fields: Record<string, string
   return execute(sql, [...keys.map((k) => fields[k] as string | number | null), meetingId]);
 };
 
-export const createJoinToken = () => randomBytes(32).toString("hex");
+/**
+ * Video meetings whose recording is past the keep period: ended (recording end, else meeting end) more than `days`
+ * ago and not already deleted. Includes meetings marked failed or never synced, since Stream may still hold files.
+ */
+export const meetingsWithExpiredRecordings = (days: number, limit: number) =>
+  query<{ id: number; client_id: number; stream_call_id: string }>(
+    `SELECT id, client_id, stream_call_id FROM meetings
+      WHERE stream_call_id IS NOT NULL AND recording_status <> 'deleted'
+        AND COALESCE(recording_ended_at, ends_at) < UTC_TIMESTAMP() - INTERVAL ? DAY
+      ORDER BY ends_at LIMIT ?`,
+    [days, limit],
+  );
+
+export const markRecordingDeleted = (meetingId: number) =>
+  execute(`UPDATE meetings SET recording_status = 'deleted', recording_url = NULL WHERE id = ?`, [meetingId]);
+
+export const createJoinToken =() => randomBytes(32).toString("hex");

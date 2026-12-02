@@ -165,6 +165,9 @@ export async function scheduleMeeting(actor: AuthUser, input: NewMeetingInput, a
     ...staff.map((s) => ({ ...s, isClient: false })),
     ...clientUsers.map((c) => ({ ...c, isClient: true })),
   ];
+  if (await repo.findDuplicateMeeting(input.client_id, input.title, toUtcDateTime(input.starts_at))) {
+    throw AppError.conflict("This meeting is already scheduled for that time");
+  }
   const id = await withTransaction(async (conn) => {
     const meetingId = await repo.insertMeeting(
       { clientId: input.client_id, organiserId: actor.id, title: input.title, startsAt: toUtcDateTime(input.starts_at), endsAt: toUtcDateTime(input.ends_at), link: input.meeting_link },

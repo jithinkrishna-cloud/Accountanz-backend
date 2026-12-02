@@ -14,6 +14,13 @@ export const pool: Pool = mysql.createPool({
   timezone: "Z",
 });
 
+// The app stores and reads every DATETIME as UTC (it compares against UTC_TIMESTAMP()). Pin each connection's session
+// to UTC so column defaults (CURRENT_TIMESTAMP) and NOW() are UTC too, even when the MySQL server runs on local time
+// (e.g. IST on a dev machine, which made "asked at" / "uploaded at" times show 5½ hours late).
+pool.pool.on("connection", (conn) => {
+  conn.query("SET time_zone = '+00:00'");
+});
+
 type Executor = Pool | PoolConnection;
 export type Param = string | number | boolean | null | Date;
 

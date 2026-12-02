@@ -105,6 +105,10 @@ export async function listMeetings(q: MeetingListQuery, scope: Scope): Promise<P
 
 export const findMeeting = (id: number) => queryOne<MeetingRow & { upcoming: 0 | 1 }>(`${MEETING_SELECT.replace("SELECT mt.id,", "SELECT mt.starts_at > UTC_TIMESTAMP() AS upcoming, mt.id,")} WHERE mt.id = ?`, [id]);
 
+/** An existing meeting for the same client, title (case-insensitive) and start time: scheduling it again is a double click or a re-submit. */
+export const findDuplicateMeeting = (clientId: number, title: string, startsAt: string) =>
+  queryOne<{ id: number }>(`SELECT id FROM meetings WHERE client_id = ? AND starts_at = ? AND LOWER(TRIM(title)) = LOWER(TRIM(?)) LIMIT 1`, [clientId, startsAt, title]);
+
 export async function insertMeeting(m: { clientId: number; organiserId: number; title: string; startsAt: string; endsAt: string; link: string | null }, conn: PoolConnection) {
   const r = await execute(
     `INSERT INTO meetings (client_id, organiser_id, title, starts_at, ends_at, meeting_link) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -119,10 +123,11 @@ export async function insertAttendees(meetingId: number, attendees: { email: str
 }
 
 /** A meeting's invitees as stored, with whether each is one of the client's portal users (locked with the meeting). */
-export const meetingAttendees = (meetingId: number, clientId: number, conn: PoolConnection) =>
+/** Everyone invited. Inside a transaction (`conn`) the rows are locked, so a cancel and a change can't race. */
+export const meetingAttendees = (meetingId: number, clientId: number, conn?: PoolConnection) =>
   query<{ email: string; full_name: string | null; is_client: 0 | 1 }>(
     `SELECT ma.email, u.full_name, EXISTS (SELECT 1 FROM client_users cu WHERE cu.client_id = ? AND cu.user_id = ma.user_id) AS is_client
-       FROM meeting_attendees ma LEFT JOIN users u ON u.id = ma.user_id WHERE ma.meeting_id = ? FOR UPDATE`,
+       FROM meeting_attendees ma LEFT JOIN users u ON u.id = ma.user_id WHERE ma.meeting_id = ?${conn ? " FOR UPDATE" : ""}`,
     [clientId, meetingId],
     conn,
   );

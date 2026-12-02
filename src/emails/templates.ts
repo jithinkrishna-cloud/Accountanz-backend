@@ -294,20 +294,31 @@ export function approvalRequestedEmail(d: { recipientName: string; clientName: s
   };
 }
 
-export function meetingScheduledEmail(d: { recipientName: string; clientName: string; organiser: string; title: string; when: string; link: string | null; forClient: boolean }): EmailContent {
+/** Shown wherever someone is invited to an Accountanz video room (every such call is recorded automatically). */
+export const RECORDING_NOTICE = "This video meeting is recorded automatically. The recording is kept for 7 days and is only available to your accounting team.";
+
+/**
+ * Meeting invitation. `linkAdded` is the follow-up sent when the video room is created after the invitation went out
+ * without a join link. `recorded` adds the recording notice (Accountanz video rooms only, not outside links).
+ */
+export function meetingScheduledEmail(d: { recipientName: string; clientName: string; organiser: string; title: string; when: string; link: string | null; forClient: boolean; recorded?: boolean; linkAdded?: boolean }): EmailContent {
   const url = appUrl(d.forClient ? "/app/meetings" : "/team/meetings");
+  const intro = d.linkAdded
+    ? `The join link for "${d.title}"${d.forClient ? "" : ` with ${d.clientName}`} is ready.`
+    : `${d.organiser} scheduled a meeting${d.forClient ? "" : ` with ${d.clientName}`}.`;
   return {
-    subject: `Meeting scheduled: ${d.title} (${d.when})`,
+    subject: d.linkAdded ? `Join link: ${d.title} (${d.when})` : `Meeting scheduled: ${d.title} (${d.when})`,
     html: layout({
-      title: "A meeting has been scheduled",
+      title: d.linkAdded ? "Your meeting's join link" : "A meeting has been scheduled",
       preheader: `${d.title} on ${d.when}`,
       body:
         paragraph(`Hi ${d.recipientName},`) +
-        paragraph(`${d.organiser} scheduled a meeting${d.forClient ? "" : ` with ${d.clientName}`}.`) +
+        paragraph(intro) +
         facts([["Meeting", d.title], ["When", d.when], ["Join link", d.link]]) +
+        (d.recorded ? paragraph(RECORDING_NOTICE) : "") +
         button("View meetings", url),
     }),
-    text: plainText(`Hi ${d.recipientName},`, `${d.organiser} scheduled "${d.title}" on ${d.when}.`, d.link ? `Join: ${d.link}` : "", `Meetings: ${url}`),
+    text: plainText(`Hi ${d.recipientName},`, d.linkAdded ? intro : `${d.organiser} scheduled "${d.title}" on ${d.when}.`, d.link ? `Join: ${d.link}` : "", d.recorded ? RECORDING_NOTICE : "", `Meetings: ${url}`),
   };
 }
 

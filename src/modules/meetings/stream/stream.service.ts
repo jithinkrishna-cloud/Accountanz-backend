@@ -83,6 +83,11 @@ export async function getCallRecordings(callId: string) {
   return recordings ?? [];
 }
 
+/** Delete one recording file from Stream's storage (the session id and filename come from listRecordings). */
+export async function deleteCallRecording(callId: string, session: string, filename: string) {
+  await getStreamClient().video.call("default", callId).deleteRecording({ session, filename });
+}
+
 export function verifyStreamWebhook(rawBody: string, signature?: string | string[]) {
   const client = getStreamClient();
   const sig = Array.isArray(signature) ? signature[0] : signature;

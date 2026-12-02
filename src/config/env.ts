@@ -50,6 +50,10 @@ const schema = z.object({
   STREAM_API_SECRET: z.string().min(1).optional(),
   STREAM_WEBHOOK_SECRET: z.string().min(1).optional(),
   NEXT_PUBLIC_STREAM_API_KEY: z.string().min(1).optional(),
+  /** Web Push keys (npx web-push generate-vapid-keys). Without them, meeting alerts only reach open tabs. */
+  VAPID_PUBLIC_KEY: z.string().min(1).optional(),
+  VAPID_PRIVATE_KEY: z.string().min(1).optional(),
+  VAPID_SUBJECT: z.string().min(1).default("mailto:support@accountanz.in"),
 });
 
 const parsed = schema.safeParse(process.env);

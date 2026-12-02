@@ -12,7 +12,6 @@ const id = (res: Response) => Number((res.locals.params as { id: number }).id);
 export const list = async (req: Request, res: Response) => void res.json(await service.listMeetings(user(req), res.locals.query as any));
 export const get = async (req: Request, res: Response) => void res.json(await service.getMeeting(user(req), id(res)));
 export const join = async (req: Request, res: Response) => void res.json(await service.joinMeeting(user(req), id(res)));
-export const resolveJoinToken = async (req: Request, res: Response) => void res.json(await service.resolveJoinToken(user(req), String(req.params.token)));
 export const syncRecording = async (req: Request, res: Response) => void res.json(await service.syncRecording(user(req), id(res)));
 
 export async function webhook(req: Request, res: Response) {
@@ -35,6 +34,7 @@ export async function webhook(req: Request, res: Response) {
   } else if (event.type === "call.session_participant_joined" && sessionId) {
     const uid = Number((req.body as { participant?: { user?: { id?: string } } }).participant?.user?.id);
     await repo.markLiveJoined(meeting.id, sessionId, Number.isInteger(uid) && uid > 0 ? uid : null);
+    void service.pushMeetingLive(meeting.id).catch((err) => logger.warn({ err, meetingId: meeting.id }, "Live meeting push failed"));
   } else if (event.type === "call.session_ended" || event.type === "call.ended") {
     await repo.markLiveEnded(meeting.id, event.type === "call.ended" ? null : sessionId);
   } else if (event.type === "call.recording_started") {

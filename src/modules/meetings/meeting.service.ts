@@ -7,8 +7,10 @@ import { recordAudit } from "../audit/audit.service.js";
 import * as commRepo from "../communication/communication.repository.js";
 import type { MeetingListQuery } from "../communication/communication.validation.js";
 import * as repo from "./meeting.repository.js";
-import { configureStreamCallTypes, ensureMeetingCall, generateStreamUserToken, getCallRecordings, setCallMemberRole, streamEnabled, upsertStreamUsers, type CallRole } from "./stream/stream.service.js";
+import { configureStreamCallTypes, deleteCallRecording, ensureMeetingCall, generateStreamUserToken, getCallRecordings, setCallMemberRole, streamEnabled, upsertStreamUsers, type CallRole } from "./stream/stream.service.js";
 import { logger } from "../../utils/logger.js";
+import { notifyMeetingLinkReady } from "../notifications/notification.service.js";
+import { pushEnabled, pushToUsers } from "../push/push.service.js";
 
 export const listMeetings = (actor: import("../../types/auth.types.js").AuthUser, q: MeetingListQuery) =>
   commRepo.listMeetings(q, clientScope(actor, "mt.client_id"));
@@ -91,14 +93,16 @@ export async function joinMeeting(actor: import("../../types/auth.types.js").Aut
   const apiKey = env.STREAM_API_KEY ?? env.NEXT_PUBLIC_STREAM_API_KEY; if(!apiKey) throw new AppError("UNAVAILABLE","Video meetings are not configured"); return { callId, token, apiKey, meeting: streamMeeting };
 }
 
+/**
+ * The invitation link `/join/<token>`: which meeting it is and which portal's room page to open for this person.
+ * Works for clients and staff alike (same access rule as the meeting itself). Timing is checked on Join, where the
+ * room page can explain "opens 10 minutes before the start", so an early click still lands on the meeting.
+ */
 export async function resolveJoinToken(actor: import("../../types/auth.types.js").AuthUser, token: string) {
-  const meeting = await repo.findMeetingByJoinToken(token);
-  if (!meeting) throw AppError.notFound("Meeting link");
-  await requireClientAccess(actor, meeting.client_id, "Meeting");
-  if (!canJoinNow(meeting)) throw AppError.conflict("This meeting is not currently joinable");
-  const callId = meeting.stream_call_id;
-  if (!callId) throw new AppError("UNAVAILABLE", "Meeting video room is unavailable");
-  return { meetingId: meeting.id, callId };
+  const byToken = await repo.findMeetingByJoinToken(token);
+  if (!byToken) throw AppError.notFound("Meeting link");
+  const meeting = await requireMeeting(actor, byToken.id);
+  return { meetingId: meeting.id, portal: portalOf(actor.role) };
 }
 
 /** A Stream timestamp as epoch ms. Stream sends ISO strings in webhooks, but listRecordings gives nanosecond numbers. */
@@ -150,7 +154,12 @@ export async function provisionMissingRooms() {
   roomRunning = true;
   let done = 0;
   try {
-    for (const { id } of await repo.meetingsNeedingRoom(20)) if (await provisionMeeting(id)) done += 1;
+    for (const { id } of await repo.meetingsNeedingRoom(20)) {
+      if (!(await provisionMeeting(id))) continue;
+      done += 1;
+      // Its invitation went out without a join link: send everyone the link now.
+      void notifyMeetingLinkReady(id);
+    }
     if (done) logger.info({ count: done }, "Video rooms created for meetings without a link");
   } catch (err) {
     logger.error({ err }, "Video room pass failed");
@@ -160,8 +169,101 @@ export async function provisionMissingRooms() {
   return done;
 }
 
+// ── Web Push alerts: the same "starts in 10 minutes" / "is live now" alerts the open tabs show, for closed tabs ──
+
+const portalOf = (role: string) => ((CLIENT_ROLES as readonly string[]).includes(role) ? "app" : isAdmin({ role: role as never }) ? "admin" : "team");
+
+/** Where the notification's Join goes for this person: an outside link as is, otherwise their portal's room page. */
+const joinUrlFor = (m: { id: number; meeting_link: string | null }, role: string) =>
+  m.meeting_link && !isRoomLink(m.meeting_link) ? m.meeting_link : `/${portalOf(role)}/meetings/${m.id}/room`;
+
+const REMINDER_MIN = 10;
+
+/** Push the 10-minute reminder for every meeting that's due (each once per start time). */
+export async function pushMeetingReminders() {
+  if (!pushEnabled()) return 0;
+  let n = 0;
+  for (const m of await repo.meetingsDueReminder(REMINDER_MIN)) {
+    if (!(await repo.claimReminderPush(m.id))) continue;
+    const mins = Math.max(1, Math.round((new Date(`${m.starts_at.replace(" ", "T")}Z`).getTime() - Date.now()) / 60_000));
+    const recipients = await repo.meetingRecipients(m.id);
+    const roles = new Map(recipients.map((r) => [r.id, r.portal_role]));
+    n += await pushToUsers([...roles.keys()], (uid) => ({
+      title: `${m.title} starts in ${mins} minute${mins === 1 ? "" : "s"}`,
+      body: `Meeting with ${m.client_name}. Click Join meeting.`,
+      tag: `meeting-${m.id}`,
+      url: joinUrlFor(m, roles.get(uid)!),
+    }));
+  }
+  return n;
+}
+
+/** Someone joined the video call and it wasn't announced yet: tell everyone else invited (not the person who joined). */
+export async function pushMeetingLive(meetingId: number) {
+  if (!pushEnabled() || !(await repo.claimLivePush(meetingId))) return 0;
+  const [m, starter, recipients] = await Promise.all([repo.findMeeting(meetingId), repo.liveStarter(meetingId), repo.meetingRecipients(meetingId)]);
+  if (!m) return 0;
+  const roles = new Map(recipients.filter((r) => r.id !== starter?.live_started_by).map((r) => [r.id, r.portal_role]));
+  return pushToUsers([...roles.keys()], (uid) => ({
+    title: `${m.title} is live now`,
+    body: `${starter?.live_by_name ?? "Someone"} joined · Meeting with ${m.client_name}. Click Join meeting.`,
+    tag: `meeting-${m.id}`,
+    url: joinUrlFor(m, roles.get(uid)!),
+  }));
+}
+
+const REMINDER_EVERY_MS = 60_000;
+let reminderTimer: NodeJS.Timeout | null = null;
+
+// ── Recording retention: recordings are kept 7 days after they end, then deleted from Stream ──
+
+export const RECORDING_KEEP_DAYS = 7;
+const PURGE_EVERY_MS = 6 * 60 * 60_000;
+let purgeTimer: NodeJS.Timeout | null = null;
+let purgeRunning = false;
+
+/**
+ * Deletes every Stream recording file of meetings past the keep period, then marks the meeting "deleted" (link
+ * cleared). A file newer than the cutoff (a later session of the same call) is kept, and the meeting waits for it.
+ */
+export async function purgeExpiredRecordings() {
+  if (purgeRunning || !streamEnabled()) return 0;
+  purgeRunning = true;
+  let purged = 0;
+  try {
+    const cutoff = Date.now() - RECORDING_KEEP_DAYS * 24 * 60 * 60_000;
+    for (const m of await repo.meetingsWithExpiredRecordings(RECORDING_KEEP_DAYS, 50)) {
+      try {
+        let keep = 0;
+        for (const r of await getCallRecordings(m.stream_call_id)) {
+          if ((toMs(r.end_time ?? r.start_time) ?? 0) >= cutoff) keep += 1;
+          else await deleteCallRecording(m.stream_call_id, r.session_id, r.filename);
+        }
+        if (keep) continue;
+        await repo.markRecordingDeleted(m.id);
+        purged += 1;
+      } catch (err) {
+        logger.warn({ err, meetingId: m.id }, "Deleting an expired meeting recording failed; will retry");
+      }
+    }
+    if (purged) logger.info({ count: purged }, "Expired meeting recordings deleted");
+  } catch (err) {
+    logger.error({ err }, "Recording retention pass failed");
+  } finally {
+    purgeRunning = false;
+  }
+  return purged;
+}
+
 export function startMeetingRoomJob() {
-  if (roomTimer) return;
+  if (roomTimer || reminderTimer) return;
+  // Reminders work for every meeting (outside links too), so they don't depend on Stream.
+  if (pushEnabled()) {
+    reminderTimer = setInterval(() => void pushMeetingReminders().catch((err) => logger.error({ err }, "Meeting reminder push failed")), REMINDER_EVERY_MS);
+    reminderTimer.unref();
+  } else {
+    logger.warn("Web Push isn't configured (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY): meeting alerts only reach open tabs");
+  }
   if (!streamEnabled()) {
     logger.warn("Stream isn't configured (STREAM_API_KEY / STREAM_API_SECRET): meetings without their own link get no video room");
     return;
@@ -169,11 +271,18 @@ export function startMeetingRoomJob() {
   void provisionMissingRooms();
   roomTimer = setInterval(() => void provisionMissingRooms(), ROOM_EVERY_MS);
   roomTimer.unref();
+  void purgeExpiredRecordings();
+  purgeTimer = setInterval(() => void purgeExpiredRecordings(), PURGE_EVERY_MS);
+  purgeTimer.unref();
 }
 
 export function stopMeetingRoomJob() {
   if (roomTimer) clearInterval(roomTimer);
+  if (purgeTimer) clearInterval(purgeTimer);
+  if (reminderTimer) clearInterval(reminderTimer);
+  reminderTimer = null;
   roomTimer = null;
+  purgeTimer = null;
 }
 
 export async function configureStream() {

@@ -73,7 +73,6 @@ clientPortalRoutes.get("/meeting-requests", c.meetingRequests);
 clientPortalRoutes.post("/meeting-requests", validate({ body: meetingRequestSchema }), c.requestMeeting);
 clientPortalRoutes.post("/meeting-requests/:id/withdraw", validate({ params: idParam }), c.withdrawMeetingRequest);
 clientPortalRoutes.post("/meetings/:id/join", validate({ params: idParam }), meetingCtrl.join);
-clientPortalRoutes.get("/meetings/join-token/:token", meetingCtrl.resolveJoinToken);
 clientPortalRoutes.post("/meetings/:id/recording/sync", validate({ params: idParam }), meetingCtrl.syncRecording);
 clientPortalRoutes.use("/meetings/video", portalMeetingRoutes);
 clientPortalRoutes.get("/billing", c.billing);

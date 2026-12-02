@@ -2,7 +2,7 @@
 import { logger } from "../../utils/logger.js";
 import { sendMail } from "../../utils/mailer.js";
 import { humanize } from "../../utils/format.js";
-import { findMeetingRequest } from "../communication/communication.repository.js";
+import { findMeeting, findMeetingRequest, meetingAttendees } from "../communication/communication.repository.js";
 import { findTask } from "../tasks/task.repository.js";
 import * as repo from "./notification.repository.js";
 
@@ -204,8 +204,36 @@ export const notifyMeetingScheduled = (meetingId: number, d: { clientId: number;
   safely("meeting-scheduled", async () => {
     const clientName = await repo.findClientName(d.clientId);
     for (const a of d.attendees) {
-      const content = meetingScheduledEmail({ recipientName: a.name, clientName, organiser: d.organiser, title: d.title, when: d.when, link: d.link, forClient: a.isClient });
+      const content = meetingScheduledEmail({ recipientName: a.name, clientName, organiser: d.organiser, title: d.title, when: d.when, link: d.link, forClient: a.isClient, recorded: isVideoRoomLink(d.link) });
       await sendMail({ to: a.email, ...content, idempotencyKey: `meeting-scheduled/${meetingId}/${a.email}` });
+    }
+  });
+
+/** Accountanz's own video room (`…/join/<token>`), which is recorded; outside links (Meet, Zoom, Teams) are not. */
+const isVideoRoomLink = (link: string | null) => Boolean(link && /\/join\/[0-9a-f]{16,}$/i.test(link));
+
+/**
+ * The video room was created after the invitation went out without a join link (Stream was down or not configured
+ * when it was scheduled): everyone invited gets the link now.
+ */
+export const notifyMeetingLinkReady = (meetingId: number) =>
+  safely("meeting-link-ready", async () => {
+    const meeting = await findMeeting(meetingId);
+    if (!meeting?.meeting_link || !meeting.upcoming) return;
+    const when = istTime(`${meeting.starts_at.replace(" ", "T")}Z`);
+    for (const a of await meetingAttendees(meeting.id, meeting.client_id)) {
+      const content = meetingScheduledEmail({
+        recipientName: a.full_name ?? a.email,
+        clientName: meeting.client_name,
+        organiser: meeting.organiser ?? "Your accountant",
+        title: meeting.title,
+        when,
+        link: meeting.meeting_link,
+        forClient: a.is_client === 1,
+        recorded: isVideoRoomLink(meeting.meeting_link),
+        linkAdded: true,
+      });
+      await sendMail({ to: a.email, ...content, idempotencyKey: `meeting-link/${meetingId}/${a.email}` });
     }
   });
 

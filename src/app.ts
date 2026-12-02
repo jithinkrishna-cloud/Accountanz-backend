@@ -14,6 +14,7 @@ import { easebuzzRoutes } from "./modules/payments/easebuzz/easebuzz.routes.js";
 import { meetingWebhookRoutes } from "./modules/meetings/meeting.webhook.routes.js";
 import { myMeetingLinkRoutes } from "./modules/meetings/my-meeting-link.routes.js";
 import { myMeetingsRoutes } from "./modules/meetings/my-meetings.routes.js";
+import { pushRoutes } from "./modules/push/push.routes.js";
 import { projectRoutes } from "./modules/projects/project.routes.js";
 import { publicRoutes } from "./modules/public/public.routes.js";
 import { teamRoutes } from "./modules/team.routes.js";
@@ -56,6 +57,7 @@ export function createApp() {
   app.use("/api/auth", authRoutes);
   app.use("/api/me/meeting-link", myMeetingLinkRoutes);
   app.use("/api/me/meetings", myMeetingsRoutes);
+  app.use("/api/me/push", pushRoutes);
   app.use("/api/admin", adminRoutes);
   app.use("/api/team", teamRoutes);
   app.use("/api/app", clientPortalRoutes);

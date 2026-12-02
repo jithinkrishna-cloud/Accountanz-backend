@@ -237,6 +237,8 @@ export async function discardExtraction(actor: AuthUser, documentId: number) {
   const { doc, row } = await requireExtraction(actor, documentId);
   await withTransaction(async (conn) => {
     await repo.setDiscarded(row.id, conn);
+    // "Not an invoice" is also a decision about the document: the client sees it as reviewed, not still "new".
+    if (doc.status === "new") await docRepo.setDocumentStatus(doc.id, "reviewed", actor.id, conn);
     await recordAudit(actor, { action: "Invoice data discarded", entityType: "Document", entityId: doc.id, clientId: doc.client_id, details: doc.file_name }, conn);
   });
   return getExtraction(actor, documentId);
