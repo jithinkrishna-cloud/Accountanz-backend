@@ -7,7 +7,7 @@ import { recordAudit } from "../audit/audit.service.js";
 import * as commRepo from "../communication/communication.repository.js";
 import type { MeetingListQuery } from "../communication/communication.validation.js";
 import * as repo from "./meeting.repository.js";
-import { configureStreamCallTypes, ensureMeetingCall, generateStreamUserToken, getCallRecordings, streamEnabled, upsertStreamUsers } from "./stream/stream.service.js";
+import { configureStreamCallTypes, ensureMeetingCall, generateStreamUserToken, getCallRecordings, setCallMemberRole, streamEnabled, upsertStreamUsers, type CallRole } from "./stream/stream.service.js";
 import { logger } from "../../utils/logger.js";
 
 export const listMeetings = (actor: import("../../types/auth.types.js").AuthUser, q: MeetingListQuery) =>
@@ -35,6 +35,10 @@ function canJoinNow(meeting: { starts_at: string; ends_at: string }) {
   return now >= start - 10 * 60_000 && now <= end + 30 * 60_000;
 }
 
+/** Staff moderate the call (Stream "host"); clients just take part ("call_member"). Unknown → the safer member role. */
+const callRoleFor = (portalRole: string | undefined): CallRole =>
+  portalRole && !(CLIENT_ROLES as readonly string[]).includes(portalRole) ? "host" : "call_member";
+
 /** A link to Accountanz's own video room (`<APP_URL>/join/<token>`), as opposed to an outside one. */
 const isRoomLink = (link: string) => link.startsWith(`${env.APP_URL}/join/`) || link.startsWith("/join/");
 
@@ -52,9 +56,10 @@ async function ensureStreamForMeeting(meetingId: number) {
   const meetingLink = ownLink ?? `${env.APP_URL}/join/${joinToken}`;
   const attendeeIds = (await repo.meetingAttendeeUserIds(meeting.id)).map((r) => r.user_id).filter(Boolean);
   const memberIds = [meeting.organiser_id, ...attendeeIds].filter((id): id is number => Number.isInteger(id));
-  const names = new Map((await repo.userNames([...new Set(memberIds)])).map((u) => [u.id, u.full_name]));
-  await upsertStreamUsers([...new Set(memberIds)].map((id) => ({ id, name: names.get(id) ?? `User ${id}` })));
-  await ensureMeetingCall(callId, meeting.organiser_id ?? memberIds[0] ?? 0, memberIds);
+  const users = new Map((await repo.userNames([...new Set(memberIds)])).map((u) => [u.id, u]));
+  await upsertStreamUsers([...new Set(memberIds)].map((id) => ({ id, name: users.get(id)?.full_name ?? `User ${id}` })));
+  const members = [...new Set(memberIds)].map((id) => ({ id, role: callRoleFor(users.get(id)?.portal_role) }));
+  await ensureMeetingCall(callId, meeting.organiser_id ?? memberIds[0] ?? 0, members);
   await repo.attachStreamCall(meeting.id, callId, joinToken, meetingLink);
   return (await repo.findMeeting(meetingId))!;
 }
@@ -79,6 +84,9 @@ export async function joinMeeting(actor: import("../../types/auth.types.js").Aut
   const streamMeeting = await ensureStreamForMeeting(meeting.id);
   const callId = streamMeeting.stream_call_id;
   if (!callId) throw new AppError("UNAVAILABLE", "Meeting video room is unavailable");
+  // Set this person's call role now (calls created before roles existed, staff joining a meeting they weren't invited to).
+  await upsertStreamUsers([{ id: actor.id, name: actor.fullName }]);
+  await setCallMemberRole(callId, actor.id, callRoleFor(actor.role));
   const token = generateStreamUserToken(actor.id);
   const apiKey = env.STREAM_API_KEY ?? env.NEXT_PUBLIC_STREAM_API_KEY; if(!apiKey) throw new AppError("UNAVAILABLE","Video meetings are not configured"); return { callId, token, apiKey, meeting: streamMeeting };
 }

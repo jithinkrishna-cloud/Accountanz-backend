@@ -53,16 +53,27 @@ export async function upsertStreamUsers(users: { id: number; name: string }[]) {
   await client.upsertUsers(users.map((u) => ({ id: String(u.id), name: u.name })));
 }
 
-export async function ensureMeetingCall(callId: string, createdById: number, memberIds: number[]) {
+/**
+ * Call roles: staff are "host" (moderate: mute, kick, block, pin for everyone, allow/disable media, end the call);
+ * clients are "call_member" (just take part). Permissions per role live on Stream's "default" call type.
+ */
+export type CallRole = "host" | "call_member";
+
+export async function ensureMeetingCall(callId: string, createdById: number, members: { id: number; role: CallRole }[]) {
   const client = getStreamClient();
   const call = client.video.call("default", callId);
   await call.getOrCreate({
     data: {
       created_by_id: String(createdById),
-      members: [...new Set(memberIds)].map((id) => ({ user_id: String(id), role: "call_member" })),
+      members: members.map((m) => ({ user_id: String(m.id), role: m.role })),
     },
   });
   return call;
+}
+
+/** Add or update one member's call role (on every join, so older calls and uninvited staff get the right role). */
+export async function setCallMemberRole(callId: string, userId: number, role: CallRole) {
+  await getStreamClient().video.call("default", callId).updateCallMembers({ update_members: [{ user_id: String(userId), role }] });
 }
 
 export async function getCallRecordings(callId: string) {

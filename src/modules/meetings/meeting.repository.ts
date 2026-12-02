@@ -104,7 +104,9 @@ export const markLiveEnded = (meetingId: number, sessionId: string | null) =>
 
 /** Display names for Stream (so the call shows "Arun Menon", not a number). */
 export const userNames = (ids: number[]) =>
-  ids.length ? query<{ id: number; full_name: string }>(`SELECT id, full_name FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`, ids) : Promise.resolve([]);
+  ids.length
+    ? query<{ id: number; full_name: string; portal_role: string }>(`SELECT id, full_name, portal_role FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`, ids)
+    : Promise.resolve([]);
 
 /** Meetings that haven't ended, have no link of their own and no video room yet: they get the built-in room. */
 export const meetingsNeedingRoom = (limit: number) =>
