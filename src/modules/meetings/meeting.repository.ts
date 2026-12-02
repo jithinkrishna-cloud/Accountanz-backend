@@ -50,14 +50,57 @@ export const meetingAttendeeUserIds = (meetingId: number) =>
  * (by user id or email). Feeds the "meeting starting" alerts.
  */
 export const meetingsStartingSoon = (userId: number, email: string, minutes: number) =>
-  query<{ id: number; title: string; starts_at: string; ends_at: string; meeting_link: string | null; client_name: string }>(
-    `SELECT mt.id, mt.title, mt.starts_at, mt.ends_at, mt.meeting_link, COALESCE(c.trade_name, c.legal_name) AS client_name
-       FROM meetings mt JOIN clients c ON c.id = mt.client_id
-      WHERE mt.ends_at > UTC_TIMESTAMP() AND mt.starts_at <= UTC_TIMESTAMP() + INTERVAL ? MINUTE
+  query<{
+    id: number; title: string; starts_at: string; ends_at: string; meeting_link: string | null; client_name: string;
+    /** Set while the video call is live (someone is in it): when it went live, who joined first, and whether that was me. */
+    live_started_at: string | null; live_by_name: string | null; live_by_me: 0 | 1;
+  }>(
+    `SELECT mt.id, mt.title, mt.starts_at, mt.ends_at, mt.meeting_link, COALESCE(c.trade_name, c.legal_name) AS client_name,
+            IF(mt.live_session_id IS NOT NULL AND mt.live_ended_at IS NULL, mt.live_started_at, NULL) AS live_started_at,
+            lu.full_name AS live_by_name, (mt.live_started_by <=> ?) AS live_by_me
+       FROM meetings mt JOIN clients c ON c.id = mt.client_id LEFT JOIN users lu ON lu.id = mt.live_started_by
+      WHERE ((mt.ends_at > UTC_TIMESTAMP() AND mt.starts_at <= UTC_TIMESTAMP() + INTERVAL ? MINUTE)
+             -- A call can start early or run over: while it's live it counts, for up to 6 hours (a missed "ended" webhook)
+             OR (mt.live_session_id IS NOT NULL AND mt.live_ended_at IS NULL AND mt.live_started_at > UTC_TIMESTAMP() - INTERVAL 6 HOUR))
         AND (mt.organiser_id = ? OR EXISTS (SELECT 1 FROM meeting_attendees ma WHERE ma.meeting_id = mt.id AND (ma.user_id = ? OR ma.email = ?)))
       ORDER BY mt.starts_at LIMIT 10`,
-    [minutes, userId, userId, email],
+    [userId, minutes, userId, userId, email],
   );
+
+// ── Live state from Stream webhooks. Events can arrive out of order, so each update keeps what a same-session event set. ──
+
+// "Same live period" = same session id and not ended. Stream can reuse a session id when someone rejoins soon after
+// everyone left, so an ended session coming back counts as newly live. MySQL applies SET assignments left to right
+// (later ones see earlier results), so the period test runs first and live_ended_at / live_session_id are set last.
+const SAME_PERIOD = `(live_session_id <=> ? AND live_ended_at IS NULL)`;
+
+/** call.session_started: the call is live (first person joined). Keeps the joiner if participant_joined came first. */
+export const markLiveStarted = (meetingId: number, sessionId: string) =>
+  execute(
+    `UPDATE meetings SET
+            live_started_by = IF(${SAME_PERIOD}, live_started_by, NULL),
+            live_started_at = IF(${SAME_PERIOD}, COALESCE(live_started_at, UTC_TIMESTAMP()), UTC_TIMESTAMP()),
+            live_ended_at = NULL,
+            live_session_id = ?
+      WHERE id = ?`,
+    [sessionId, sessionId, sessionId, meetingId],
+  );
+
+/** call.session_participant_joined: remember who joined first in this live period (the one who "started" it). */
+export const markLiveJoined = (meetingId: number, sessionId: string, userId: number | null) =>
+  execute(
+    `UPDATE meetings SET
+            live_started_by = IF(${SAME_PERIOD} AND live_started_by IS NOT NULL, live_started_by, ?),
+            live_started_at = IF(${SAME_PERIOD}, COALESCE(live_started_at, UTC_TIMESTAMP()), UTC_TIMESTAMP()),
+            live_ended_at = NULL,
+            live_session_id = ?
+      WHERE id = ?`,
+    [sessionId, userId, sessionId, sessionId, meetingId],
+  );
+
+/** call.session_ended / call.ended: nobody is in the call any more. */
+export const markLiveEnded = (meetingId: number, sessionId: string | null) =>
+  execute(`UPDATE meetings SET live_ended_at = UTC_TIMESTAMP() WHERE id = ? AND (? IS NULL OR live_session_id <=> ?)`, [meetingId, sessionId, sessionId]);
 
 /** Display names for Stream (so the call shows "Arun Menon", not a number). */
 export const userNames = (ids: number[]) =>

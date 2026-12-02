@@ -28,7 +28,16 @@ export async function webhook(req: Request, res: Response) {
   logger.info({ type: event.type, callId, meetingId: meeting?.id }, "Stream webhook");
   if (!meeting) return void res.status(200).json({ ok: true });
 
-  if (event.type === "call.recording_started") {
+  // Live state (the web "meeting is live now" alert): who's in the call is tracked by session.
+  const sessionId = (req.body as { session_id?: string }).session_id ?? null;
+  if (event.type === "call.session_started" && sessionId) {
+    await repo.markLiveStarted(meeting.id, sessionId);
+  } else if (event.type === "call.session_participant_joined" && sessionId) {
+    const uid = Number((req.body as { participant?: { user?: { id?: string } } }).participant?.user?.id);
+    await repo.markLiveJoined(meeting.id, sessionId, Number.isInteger(uid) && uid > 0 ? uid : null);
+  } else if (event.type === "call.session_ended" || event.type === "call.ended") {
+    await repo.markLiveEnded(meeting.id, event.type === "call.ended" ? null : sessionId);
+  } else if (event.type === "call.recording_started") {
     await repo.updateRecording(meeting.id, { recording_status: "recording", recording_started_at: new Date().toISOString().slice(0, 19).replace("T", " ") });
   } else if (event.type === "call.recording_stopped") {
     await repo.updateRecording(meeting.id, { recording_status: "processing", recording_ended_at: new Date().toISOString().slice(0, 19).replace("T", " ") });
