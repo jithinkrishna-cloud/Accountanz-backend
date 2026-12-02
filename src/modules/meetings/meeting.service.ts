@@ -35,6 +35,9 @@ function canJoinNow(meeting: { starts_at: string; ends_at: string }) {
   return now >= start - 10 * 60_000 && now <= end + 30 * 60_000;
 }
 
+/** A link to Accountanz's own video room (`<APP_URL>/join/<token>`), as opposed to an outside one. */
+const isRoomLink = (link: string) => link.startsWith(`${env.APP_URL}/join/`) || link.startsWith("/join/");
+
 async function ensureStreamForMeeting(meetingId: number) {
   if (!streamEnabled()) throw new AppError("UNAVAILABLE", "Video meetings are not configured");
   const meeting = await repo.findMeeting(meetingId);
@@ -43,7 +46,10 @@ async function ensureStreamForMeeting(meetingId: number) {
 
   const callId = `meeting-${meeting.id}`;
   const joinToken = meeting.join_token ?? repo.createJoinToken();
-  const meetingLink = `${env.APP_URL}/join/${joinToken}`;
+  // The built-in room is the default link. An outside link (Meet, Zoom, Teams) given by the client or staff is kept;
+  // the Stream call is still created so the in-app room works as a fallback.
+  const ownLink = meeting.meeting_link && !isRoomLink(meeting.meeting_link) ? meeting.meeting_link : null;
+  const meetingLink = ownLink ?? `${env.APP_URL}/join/${joinToken}`;
   const attendeeIds = (await repo.meetingAttendeeUserIds(meeting.id)).map((r) => r.user_id).filter(Boolean);
   const memberIds = [meeting.organiser_id, ...attendeeIds].filter((id): id is number => Number.isInteger(id));
   await upsertStreamUsers(memberIds.map((id) => ({ id, name: `User ${id}` })));

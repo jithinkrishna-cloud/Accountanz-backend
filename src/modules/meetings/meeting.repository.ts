@@ -3,6 +3,13 @@ import type { PoolConnection } from "mysql2/promise";
 import { execute, query, queryOne } from "../../database/connection.js";
 import type { MeetingRow } from "../communication/communication.types.js";
 
+/** A user's default meeting link; null = the built-in video room. */
+export const defaultMeetingLink = async (userId: number) =>
+  (await queryOne<{ default_meeting_link: string | null }>(`SELECT default_meeting_link FROM users WHERE id = ?`, [userId]))?.default_meeting_link ?? null;
+
+export const setDefaultMeetingLink = (userId: number, link: string | null) =>
+  execute(`UPDATE users SET default_meeting_link = ? WHERE id = ?`, [link, userId]);
+
 export interface MeetingStreamRow extends MeetingRow {
   stream_call_id: string | null;
   join_token: string | null;

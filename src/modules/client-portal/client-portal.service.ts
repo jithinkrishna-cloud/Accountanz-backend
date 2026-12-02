@@ -86,7 +86,7 @@ export async function requestMeeting(actor: AuthUser, ctx: ClientContext, input:
     throw AppError.conflict(`You already have ${MAX_PENDING_REQUESTS} requests waiting. Your team will reply soon, or withdraw one first.`);
   }
   const preferredTimes = input.preferred_times.map((t) => new Date(t).toISOString()).sort();
-  const id = await meetingRepo.insertMeetingRequest({ clientId: ctx.clientId, requestedBy: actor.id, topic: input.topic, notes: input.notes ?? null, preferredTimes, durationMinutes: input.duration_minutes });
+  const id = await meetingRepo.insertMeetingRequest({ clientId: ctx.clientId, requestedBy: actor.id, topic: input.topic, notes: input.notes ?? null, preferredTimes, durationMinutes: input.duration_minutes, meetingLink: input.meeting_link });
   await recordAudit(actor, { action: "Meeting requested", entityType: "MeetingRequest", entityId: id, clientId: ctx.clientId, details: input.topic });
   void notifyMeetingRequested(id);
   return (await meetingRepo.findMeetingRequest(id))!;

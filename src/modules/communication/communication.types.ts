@@ -56,6 +56,8 @@ export interface MeetingRequestRow {
   notes: string | null;
   preferred_times: string[];
   duration_minutes: number;
+  /** The client's own link (Meet, Zoom, Teams); null = use the built-in video room. */
+  meeting_link: string | null;
   status: MeetingRequestStatus;
   meeting_id: number | null;
   decided_by_name: string | null;

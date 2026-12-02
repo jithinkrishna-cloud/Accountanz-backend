@@ -26,8 +26,10 @@ export interface CheckInput {
 export interface CheckContext {
   /** The client's own GSTIN, to catch its sales invoices filed as purchase bills. */
   clientGstin: string | null;
-  /** Other invoices of this client with the same number (not discarded). */
-  duplicates: { document_id: number; file_name: string; party_name: string | null; party_gstin: string | null }[];
+  /** The document being checked: the copy uploaded first counts as the original. */
+  documentId: number;
+  /** Other invoices of this client with the same number (not discarded). uploaded_at is "YYYY-MM-DD HH:MM:SS". */
+  duplicates: { document_id: number; file_name: string; uploaded_at: string; status: string; party_name: string | null; party_gstin: string | null }[];
   today: string;
 }
 
@@ -35,6 +37,8 @@ export interface CheckContext {
 export const GST_RATES = [0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 12, 18, 28, 40];
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const norm = (s: string | null) => (s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+/** "2026-12-02 10:35:00" -> "02-12-2026 10:35" (the app's date style). */
+const uploaded = (s: string) => `${s.slice(8, 10)}-${s.slice(5, 7)}-${s.slice(0, 4)} ${s.slice(11, 16)}`.trim();
 const money = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export function checkExtraction(x: CheckInput, ctx: CheckContext): Check[] {
@@ -47,9 +51,13 @@ export function checkExtraction(x: CheckInput, ctx: CheckContext): Check[] {
   if (x.total_amount == null) add("error", "total_amount", "Total amount is missing");
 
   // Same number from the same party (by GSTIN when both have one, else by name) is almost certainly the same bill.
+  // Only one copy is blocked, so the pair never deadlocks: the later upload, unless the other is the one already verified.
   for (const d of ctx.duplicates) {
     const sameParty = x.party_gstin && d.party_gstin ? x.party_gstin === d.party_gstin : norm(d.party_name) === norm(x.party_name);
-    if (sameParty) add("error", "invoice_number", `Possible duplicate: same invoice number and party as "${d.file_name}"`);
+    if (!sameParty) continue;
+    const other = `"${d.file_name}" (uploaded ${uploaded(d.uploaded_at)}${d.status === "verified" ? ", verified" : ""})`;
+    if (d.status === "verified" || d.document_id < ctx.documentId) add("error", "invoice_number", `Possible duplicate of ${other}. Mark this copy "Not an invoice" if it's the same bill.`);
+    else add("warning", "invoice_number", `A later upload, ${other}, has the same invoice number and party. That copy is the one held back as a duplicate.`);
   }
 
   if (x.taxable_amount != null && x.gst_amount != null && x.total_amount != null) {

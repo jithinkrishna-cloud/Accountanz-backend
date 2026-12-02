@@ -117,8 +117,8 @@ export const setDiscarded = (id: number, db: Db) =>
 
 /** Other invoices of the client with the same number, for the duplicate check. */
 export const sameNumber = (clientId: number, invoiceNumber: string, exceptDocumentId: number) =>
-  query<{ document_id: number; file_name: string; party_name: string | null; party_gstin: string | null }>(
-    `SELECT x.document_id, d.file_name, x.party_name, x.party_gstin FROM document_extractions x JOIN documents d ON d.id = x.document_id
+  query<{ document_id: number; file_name: string; uploaded_at: string; status: string; party_name: string | null; party_gstin: string | null }>(
+    `SELECT x.document_id, d.file_name, d.created_at AS uploaded_at, x.status, x.party_name, x.party_gstin FROM document_extractions x JOIN documents d ON d.id = x.document_id
       WHERE x.client_id = ? AND x.document_id <> ? AND x.status NOT IN ('discarded', 'failed', 'queued', 'processing')
         AND LOWER(REPLACE(REPLACE(x.invoice_number, ' ', ''), '-', '')) = LOWER(REPLACE(REPLACE(?, ' ', ''), '-', ''))`,
     [clientId, exceptDocumentId, invoiceNumber],

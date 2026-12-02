@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { optionalText, periodSchema } from "../../utils/zod-helpers.js";
-import { mentionsSchema, taskRefsSchema } from "../communication/communication.validation.js";
+import { meetingLinkSchema, mentionsSchema, taskRefsSchema } from "../communication/communication.validation.js";
 import { DOCUMENT_CATEGORIES } from "../documents/document.types.js";
 import { branchBodySchema, financialProfileSchema, portalClientUpdateSchema, stakeholderSchema } from "../clients/client.validation.js";
 import { serviceRequirementsSchema } from "../onboarding/onboarding.validation.js";
@@ -77,6 +77,8 @@ export const meetingRequestSchema = z.object({
     .refine((ts) => ts.every((t) => new Date(t) > new Date()), "Suggest times in the future")
     .refine((ts) => new Set(ts.map((t) => new Date(t).getTime())).size === ts.length, "Suggest different times"),
   duration_minutes: z.coerce.number().refine((n) => (MEETING_DURATIONS as readonly number[]).includes(n), "Choose a length").default(30),
+  /** The client's own Meet / Zoom / Teams link. Empty = the built-in video room. */
+  meeting_link: meetingLinkSchema,
 });
 
 export const settingsSchema = z

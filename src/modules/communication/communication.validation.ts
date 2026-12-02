@@ -42,18 +42,21 @@ export const meetingListQuerySchema = listQuerySchema.extend({
   when: z.enum(["upcoming", "past"]).default("upcoming"),
 });
 
+/** An outside meeting link (Meet, Zoom, Teams). Web links only: it ends up in an href. Empty = none. */
+export const meetingLinkSchema = z
+  .url({ protocol: /^https?$/, message: "Enter a web link (https://…)" })
+  .max(500)
+  .nullish()
+  .or(z.literal("").transform(() => null))
+  .transform((v) => v ?? null);
+
 export const newMeetingSchema = z
   .object({
     client_id: z.coerce.number().int().positive(),
     title: z.string().trim().min(2, "Add a title").max(200),
     starts_at: z.iso.datetime({ offset: true, message: "Choose a start time" }),
     ends_at: z.iso.datetime({ offset: true, message: "Choose an end time" }),
-    meeting_link: z
-      .url("Enter a valid link")
-      .max(500)
-      .nullish()
-      .or(z.literal("").transform(() => null))
-      .transform((v) => v ?? null),
+    meeting_link: meetingLinkSchema,
     /** Invite the client's portal users. */
     invite_client: z.boolean().default(true),
     /** Colleagues on the client's team to invite (the organiser always attends). */

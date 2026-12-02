@@ -149,7 +149,7 @@ export const findUserContact = (id: number) => queryOne<{ id: number; email: str
 // ── Meeting requests (client asks, team schedules or declines) ──
 const REQUEST_SELECT = `
   SELECT r.id, r.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, r.requested_by, ru.full_name AS requester,
-         r.topic, r.notes, r.preferred_times, r.duration_minutes, r.status, r.meeting_id,
+         r.topic, r.notes, r.preferred_times, r.duration_minutes, r.meeting_link, r.status, r.meeting_id,
          du.full_name AS decided_by_name, r.decided_at, r.decline_reason, r.created_at
     FROM meeting_requests r JOIN clients c ON c.id = r.client_id
     LEFT JOIN users ru ON ru.id = r.requested_by LEFT JOIN users du ON du.id = r.decided_by`;
@@ -177,11 +177,11 @@ export const findMeetingRequest = (id: number) => queryOne<MeetingRequestRow>(`$
 export const countPendingRequests = async (clientId: number) =>
   (await queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM meeting_requests WHERE client_id = ? AND status = 'pending'`, [clientId]))?.n ?? 0;
 
-export async function insertMeetingRequest(r: { clientId: number; requestedBy: number; topic: string; notes: string | null; preferredTimes: string[]; durationMinutes: number }) {
+export async function insertMeetingRequest(r: { clientId: number; requestedBy: number; topic: string; notes: string | null; preferredTimes: string[]; durationMinutes: number; meetingLink: string | null }) {
   return (
     await execute(
-      `INSERT INTO meeting_requests (client_id, requested_by, topic, notes, preferred_times, duration_minutes) VALUES (?, ?, ?, ?, ?, ?)`,
-      [r.clientId, r.requestedBy, r.topic, r.notes, JSON.stringify(r.preferredTimes), r.durationMinutes],
+      `INSERT INTO meeting_requests (client_id, requested_by, topic, notes, preferred_times, duration_minutes, meeting_link) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [r.clientId, r.requestedBy, r.topic, r.notes, JSON.stringify(r.preferredTimes), r.durationMinutes, r.meetingLink],
     )
   ).insertId;
 }

@@ -175,6 +175,7 @@ async function toView(row: repo.ExtractionRow) {
   const checks = hasData
     ? checkExtraction(fields, {
         clientGstin: await repo.clientGstin(row.client_id),
+        documentId: row.document_id,
         duplicates: row.invoice_number ? await repo.sameNumber(row.client_id, row.invoice_number, row.document_id) : [],
         today: today(),
       })

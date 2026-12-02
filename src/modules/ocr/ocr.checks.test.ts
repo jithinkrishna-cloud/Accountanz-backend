@@ -15,7 +15,7 @@ const base: CheckInput = {
   total_amount: 6490,
   confidence: 95,
 };
-const ctx: CheckContext = { clientGstin: "32ABCDE1234F1Z5", duplicates: [], today: "2026-11-30" };
+const ctx: CheckContext = { clientGstin: "32ABCDE1234F1Z5", documentId: 10, duplicates: [], today: "2026-11-30" };
 const run = (over: Partial<CheckInput> = {}, c: Partial<CheckContext> = {}) => checkExtraction({ ...base, ...over }, { ...ctx, ...c });
 
 describe("checkExtraction", () => {
@@ -29,9 +29,22 @@ describe("checkExtraction", () => {
   });
 
   it("flags a duplicate from the same supplier, not from another one", () => {
-    const dup = { document_id: 9, file_name: "bill.pdf", party_name: "Demo Supplies", party_gstin: "29AAACD1234E1Z5" };
+    const dup = { document_id: 9, file_name: "bill.pdf", uploaded_at: "2026-11-30 10:05:00", status: "ready", party_name: "Demo Supplies", party_gstin: "29AAACD1234E1Z5" };
     expect(run({}, { duplicates: [dup] }).some((c) => c.level === "error" && c.message.includes("duplicate"))).toBe(true);
     expect(run({}, { duplicates: [{ ...dup, party_gstin: "27AAACX9999E1Z1" }] })).toEqual([]);
+  });
+
+  it("blocks only the later copy of a duplicate pair, so one can always be verified", () => {
+    const earlier = { document_id: 9, file_name: "bill.pdf", uploaded_at: "2026-11-30 10:05:00", status: "ready", party_name: "Demo Supplies", party_gstin: "29AAACD1234E1Z5" };
+    const later = { ...earlier, document_id: 11, uploaded_at: "2026-12-02 09:40:00" };
+    // This copy (id 10) is the later one against id 9: blocked, and the message says when the other was uploaded.
+    const blocked = run({}, { duplicates: [earlier] });
+    expect(blocked).toEqual([expect.objectContaining({ level: "error", field: "invoice_number" })]);
+    expect(blocked[0].message).toContain("uploaded 30-11-2026 10:05");
+    // Against a later upload (id 11) this copy is the original: a warning only.
+    expect(run({}, { duplicates: [later] })).toEqual([expect.objectContaining({ level: "warning", field: "invoice_number" })]);
+    // A verified copy always blocks, whichever was uploaded first.
+    expect(run({}, { duplicates: [{ ...later, status: "verified" }] })).toEqual([expect.objectContaining({ level: "error" })]);
   });
 
   it("warns when the amounts don't add up or GST is off", () => {
