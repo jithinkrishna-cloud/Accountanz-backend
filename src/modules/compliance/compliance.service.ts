@@ -7,6 +7,7 @@ import { recordAudit } from "../audit/audit.service.js";
 import { addDays, AUTHORITY_LABELS, RULE_BY_CODE, RULES, type ComplianceProfile, type Rule } from "./compliance.rules.js";
 import * as repo from "./compliance.repository.js";
 import { notifyFiled, runReminders } from "./compliance.reminders.js";
+import { sendDocumentDueReminders } from "../notifications/notification.service.js";
 import type { FileInput, FilingListQuery, FilingUpdateInput, RequestDocumentsInput, SettingsInput } from "./compliance.validation.js";
 import { requestFromClient, storeProof } from "./compliance.documents.js";
 
@@ -90,7 +91,12 @@ export function startComplianceJob() {
     void generateAll()
       .then((n) => n && logger.info(`Compliance: ${n} filing period(s) created`))
       .catch((err) => logger.error({ err }, "Compliance generation failed"))
-      .then(runReminders);
+      .then(runReminders)
+      .catch((err) => logger.error({ err }, "Compliance reminders failed"))
+      // Client document requests due tomorrow (same cadence; each reminder goes out once).
+      .then(() => sendDocumentDueReminders())
+      .then((n) => n && logger.info({ count: n }, "Document due reminders sent"))
+      .catch((err) => logger.error({ err }, "Document due reminders failed"));
   setTimeout(run, 2000).unref();
   timer = setInterval(run, 6 * 60 * 60 * 1000); // every 6 hours keeps the 75-day window topped up
   timer.unref();

@@ -1,4 +1,4 @@
-import { query, queryOne } from "../../database/connection.js";
+import { execute, query, queryOne } from "../../database/connection.js";
 import { activeAssignmentSql } from "../access/client-access.js";
 
 export interface Contact {
@@ -71,7 +71,34 @@ export function findRegistrationForEmail(caseId: number) {
   );
 }
 
-export type ClientPref = "document_requests" | "approvals" | "reports";
+export type ClientPref = "document_requests" | "approvals" | "reports" | "monthly_summary";
+
+/** Claim a once-only client email (see client_email_log); true = not sent before, send it now. */
+export const claimClientEmail = async (kind: string, ref: string, userId: number) =>
+  (await execute(`INSERT IGNORE INTO client_email_log (kind, ref, user_id) VALUES (?, ?, ?)`, [kind, ref, userId])).affectedRows === 1;
+
+/** Undo a claim when the email didn't go out, so the next run retries it. */
+export const releaseClientEmail = (kind: string, ref: string, userId: number) =>
+  execute(`DELETE FROM client_email_log WHERE kind = ? AND ref = ? AND user_id = ?`, [kind, ref, userId]);
+
+/** Open document requests due tomorrow (India time, where clients are), with the client's name. */
+export const documentRequestsDueTomorrow = () =>
+  query<{ id: number; client_id: number; client_name: string; description: string; period: string | null; due_date: string }>(
+    `SELECT r.id, r.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, r.description, r.period, r.due_date
+       FROM document_requests r JOIN clients c ON c.id = r.client_id
+      WHERE r.status = 'open' AND c.status <> 'exited'
+        AND r.due_date = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')) + INTERVAL 1 DAY`,
+  );
+
+/** What a closed month looked like for the summary email. */
+export async function monthSummary(clientId: number, period: string) {
+  const [tasks, requests, reports] = await Promise.all([
+    queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM tasks WHERE client_id = ? AND period = ? AND status = 'approved'`, [clientId, period]),
+    queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM document_requests WHERE client_id = ? AND status = 'open'`, [clientId]),
+    query<{ report_type: string }>(`SELECT report_type FROM published_reports WHERE client_id = ? AND period = ? AND published_date IS NOT NULL ORDER BY id`, [clientId, period]),
+  ]);
+  return { tasksDone: Number(tasks?.n ?? 0), openRequests: Number(requests?.n ?? 0), reportTypes: reports.map((r) => r.report_type) };
+}
 
 /** Active portal users of a client; with a preference, only those who haven't switched it off (default on). */
 export const listClientContacts = (clientId: number, pref?: ClientPref, approversOnly = false) =>

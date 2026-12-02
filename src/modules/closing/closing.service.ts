@@ -2,6 +2,7 @@ import { withTransaction } from "../../database/connection.js";
 import type { AuthUser } from "../../types/auth.types.js";
 import { AppError } from "../../utils/app-error.js";
 import { recordAudit } from "../audit/audit.service.js";
+import { notifyMonthClosed } from "../notifications/notification.service.js";
 import * as repo from "./closing.repository.js";
 import type { ChecklistRow, ClosingGrid, ClosingStatus } from "./closing.types.js";
 
@@ -79,9 +80,9 @@ export function assessChecklist(r: ChecklistRow) {
 export async function setStatus(actor: AuthUser, clientId: number, period: string, status: ClosingStatus, overrideReason?: string) {
   const client = await repo.findClient(clientId);
   if (!client) throw AppError.notFound("Client");
-  await withTransaction(async (conn) => {
+  const changed = await withTransaction(async (conn) => {
     const before = (await repo.currentStatus(clientId, period, conn))?.status ?? "open";
-    if (before === status) return;
+    if (before === status) return false;
     let override: string | null = null;
     let details = `${period} ${status} for ${client.name}`;
     if (status === "ready") {
@@ -98,5 +99,8 @@ export async function setStatus(actor: AuthUser, clientId: number, period: strin
     }
     await repo.setStatus(clientId, period, status, actor.id, override, conn);
     await recordAudit(actor, { action: override ? "Period marked ready (override)" : ACTIONS[status], entityType: "PeriodClosing", entityId: period, clientId, details }, conn);
+    return true;
   });
+  // Closing a month tells the client (their "Monthly summary" email; once per month, even if reopened).
+  if (changed && status === "closed") void notifyMonthClosed(clientId, period);
 }

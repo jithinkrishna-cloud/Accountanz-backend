@@ -1,9 +1,10 @@
-﻿import { approvalDecidedEmail, approvalRequestedEmail, clientMessageEmail, companyRegisteredEmail, documentRequestedEmail, meetingCancelledEmail, meetingRequestDeclinedEmail, meetingRequestedEmail, meetingScheduledEmail, mentionedEmail, proposalAcceptedEmail, proposalSentEmail, reportPublishedEmail, teamMessageEmail, documentReceivedEmail, sharedWithYouEmail, invoiceIssuedEmail, taskAssignedEmail, taskReviewedEmail, taskSubmittedEmail, workspaceSyncIssueEmail } from "../../emails/templates.js";
+﻿import { approvalDecidedEmail, approvalRequestedEmail, clientMessageEmail, companyRegisteredEmail, documentRequestedEmail, documentDueSoonEmail, monthlySummaryEmail, meetingCancelledEmail, meetingRequestDeclinedEmail, meetingRequestedEmail, meetingScheduledEmail, mentionedEmail, proposalAcceptedEmail, proposalSentEmail, reportPublishedEmail, teamMessageEmail, documentReceivedEmail, sharedWithYouEmail, invoiceIssuedEmail, taskAssignedEmail, taskReviewedEmail, taskSubmittedEmail, workspaceSyncIssueEmail } from "../../emails/templates.js";
 import { logger } from "../../utils/logger.js";
 import { sendMail } from "../../utils/mailer.js";
 import { humanize } from "../../utils/format.js";
 import { findMeeting, findMeetingRequest, meetingAttendees } from "../communication/communication.repository.js";
 import { findTask } from "../tasks/task.repository.js";
+import { REPORT_LABELS } from "../reports/report.types.js";
 import * as repo from "./notification.repository.js";
 
 async function safely(name: string, fn: () => Promise<unknown>) {
@@ -181,7 +182,39 @@ export const notifyDocumentRequested = (requestId: number, d: { clientId: number
     }
   });
 
-export const notifyReportPublished = (reportId: number, d: { clientId: number; reportLabel: string; period: string; summary: string | null }) =>
+/**
+ * The day before an open document request is due: client users who have "Document requests" on get a reminder,
+ * once per request. Run by the reminder job a few times a day; returns how many emails went out.
+ */
+export async function sendDocumentDueReminders() {
+  let sent = 0;
+  for (const r of await repo.documentRequestsDueTomorrow()) {
+    for (const c of await repo.listClientContacts(r.client_id, "document_requests")) {
+      if (!(await repo.claimClientEmail("document-due", String(r.id), c.id))) continue;
+      const content = documentDueSoonEmail({ recipientName: c.full_name, clientName: r.client_name, description: r.description, period: r.period, dueDate: r.due_date });
+      const res = await sendMail({ to: c.email, ...content, idempotencyKey: `document-due/${r.id}/${c.email}` });
+      if (res.sent) sent += 1;
+      else await repo.releaseClientEmail("document-due", String(r.id), c.id);
+    }
+  }
+  return sent;
+}
+
+/** A month was closed: client users who have "Monthly summary" on get a short summary, once per month. */
+export const notifyMonthClosed = (clientId: number, period: string) =>
+  safely("month-closed", async () => {
+    const [clientName, s, contacts] = await Promise.all([repo.findClientName(clientId), repo.monthSummary(clientId, period), repo.listClientContacts(clientId, "monthly_summary")]);
+    const reports = s.reportTypes.map((t) => REPORT_LABELS[t as keyof typeof REPORT_LABELS] ?? t);
+    for (const c of contacts) {
+      // Reopening and closing the month again doesn't send a second summary.
+      if (!(await repo.claimClientEmail("month-summary", `${clientId}/${period}`, c.id))) continue;
+      const content = monthlySummaryEmail({ recipientName: c.full_name, clientName, period, tasksDone: s.tasksDone, openRequests: s.openRequests, reports });
+      const res = await sendMail({ to: c.email, ...content, idempotencyKey: `month-summary/${clientId}/${period}/${c.email}` });
+      if (!res.sent) await repo.releaseClientEmail("month-summary", `${clientId}/${period}`, c.id);
+    }
+  });
+
+export const notifyReportPublished =(reportId: number, d: { clientId: number; reportLabel: string; period: string; summary: string | null }) =>
   safely("report-published", async () => {
     const clientName = await repo.findClientName(d.clientId);
     for (const c of await repo.listClientContacts(d.clientId, "reports")) {

@@ -267,6 +267,59 @@ export function documentRequestedEmail(d: { recipientName: string; clientName: s
   };
 }
 
+/** The day before an open document request is due. */
+export function documentDueSoonEmail(d: { recipientName: string; clientName: string; description: string; period: string | null; dueDate: string }): EmailContent {
+  const url = appUrl("/app/requests");
+  return {
+    subject: `Due tomorrow: ${d.description}`,
+    html: layout({
+      title: "A document is due tomorrow",
+      preheader: `Your accounting team still needs: ${d.description}`,
+      body:
+        paragraph(`Hi ${d.recipientName},`) +
+        paragraph(`A reminder that your accounting team still needs this from ${d.clientName}, and it's due tomorrow:`) +
+        quote(d.description) +
+        facts([["Period", d.period ? formatPeriod(d.period) : null], ["Due", d.dueDate]]) +
+        button("Upload in the portal", url),
+    }),
+    text: plainText(`Hi ${d.recipientName},`, `Your accounting team still needs this from ${d.clientName}, due tomorrow (${d.dueDate}): ${d.description}`, `Upload: ${url}`),
+  };
+}
+
+/** Sent when a month is closed: what was done, what's still open, which reports are ready. */
+export function monthlySummaryEmail(d: { recipientName: string; clientName: string; period: string; tasksDone: number; openRequests: number; reports: string[] }): EmailContent {
+  const month = formatPeriod(d.period);
+  const url = appUrl("/app/reports");
+  const doneLine = d.tasksDone ? `Your accounting team completed ${d.tasksDone} ${d.tasksDone === 1 ? "task" : "tasks"} for ${month}.` : `Your books for ${month} are complete.`;
+  const openLine = d.openRequests
+    ? `${d.openRequests} document ${d.openRequests === 1 ? "request is" : "requests are"} still open. Please upload ${d.openRequests === 1 ? "it" : "them"} when you can.`
+    : "Nothing is waiting on you.";
+  return {
+    subject: `${month} is closed: your monthly summary`,
+    html: layout({
+      title: `${month} is closed`,
+      preheader: `The books for ${d.clientName} for ${month} are closed.`,
+      body:
+        paragraph(`Hi ${d.recipientName},`) +
+        paragraph(`The books for ${d.clientName} for ${month} are closed. ${doneLine}`) +
+        facts([
+          ["Tasks completed", String(d.tasksDone)],
+          ["Open document requests", String(d.openRequests)],
+          ["Reports ready", d.reports.length ? d.reports.join(", ") : "None yet"],
+        ]) +
+        paragraph(openLine) +
+        button(d.reports.length ? "View your reports" : "Open the portal", url),
+    }),
+    text: plainText(
+      `Hi ${d.recipientName},`,
+      `The books for ${d.clientName} for ${month} are closed. ${doneLine}`,
+      d.reports.length ? `Reports ready: ${d.reports.join(", ")}.` : "",
+      openLine,
+      `Reports: ${url}`,
+    ),
+  };
+}
+
 export function reportPublishedEmail(d: { recipientName: string; clientName: string; reportLabel: string; period: string; summary: string | null }): EmailContent {
   const url = appUrl("/app/reports");
   const title = `${d.reportLabel} for ${formatPeriod(d.period)}`;
