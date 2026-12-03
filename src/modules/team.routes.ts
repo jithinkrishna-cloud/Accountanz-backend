@@ -10,6 +10,7 @@ import { documentRoutes } from "./documents/document.routes.js";
 import { reportRoutes } from "./reports/report.routes.js";
 import { staffReviewRoutes } from "./reviews/review.routes.js";
 import { staffTaskRoutes } from "./tasks/task.routes.js";
+import { teamTimesheetRoutes } from "./timesheets/timesheet.routes.js";
 import { workspaceRoutes } from "./workspace/workspace.routes.js";
 
 /**
@@ -21,6 +22,7 @@ export const teamRoutes = Router();
 
 teamRoutes.use(authenticate, authorize(...ACCOUNTANT_ROLES));
 teamRoutes.use("/tasks", staffTaskRoutes);
+teamRoutes.use("/timesheet", teamTimesheetRoutes);
 teamRoutes.use("/reviews", staffReviewRoutes);
 teamRoutes.use("/workspace", workspaceRoutes);
 teamRoutes.use("/documents", documentRoutes);

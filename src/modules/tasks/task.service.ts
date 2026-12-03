@@ -6,6 +6,7 @@ import { AppError } from "../../utils/app-error.js";
 import { activeTeamRoles, clientScope, isAdmin, REVIEWER_TEAM_ROLES, TASK_MANAGER_ROLES } from "../access/client-access.js";
 import { recordAudit } from "../audit/audit.service.js";
 import { notifyTaskAssigned, notifyTaskSubmitted } from "../notifications/notification.service.js";
+import { assertCanLogTime } from "../timesheets/timesheet.guard.js";
 import * as repo from "./task.repository.js";
 import { OPEN_STATUSES, type ChecklistItem, type GenerationCandidate, type GenerationResult, type TaskDetail, type TaskOptions, type TaskRecord } from "./task.types.js";
 import type { CreateTaskInput, TaskListQuery, UpdateTaskInput, WorkLogInput } from "./task.validation.js";
@@ -351,8 +352,8 @@ export async function logWork(actor: AuthUser, id: number, input: WorkLogInput) 
   const task = await repo.findTask(id);
   if (!task) throw AppError.notFound("Task");
   if (task.assignee_id !== actor.id && task.reviewer_id !== actor.id) throw AppError.forbidden("Only the assignee or reviewer can log time on this task");
-  if (input.logged_on > new Date().toISOString().slice(0, 10)) throw fieldError("logged_on", "You can't log time in the future");
   await withTransaction(async (conn) => {
+    await assertCanLogTime(actor.id, input.logged_on, input.minutes, null, conn);
     await repo.insertWorkLog(id, actor.id, input.minutes, input.note, input.logged_on, conn);
     await recordAudit(actor, { action: "Time logged", entityType: "Task", entityId: id, clientId: task.client_id, details: `${task.title}: ${input.minutes} min` }, conn);
   });
