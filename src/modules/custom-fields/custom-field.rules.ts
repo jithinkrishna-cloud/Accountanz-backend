@@ -86,7 +86,7 @@ function checkValue(def: CustomFieldDefinition, v: unknown, activeStaffIds: Read
       const { min, max } = def.settings;
       if (min != null && v < min) return fail(`Enter a number of at least ${min}`);
       if (max != null && v > max) return fail(`Enter a number of at most ${max}`);
-      return pass(v);
+      return pass(v === 0 ? 0 : v); // normalise -0 to 0
     }
     case "date": {
       if (typeof v !== "string" || !isRealDate(v)) return fail(DATE_MESSAGE);
@@ -157,7 +157,7 @@ export function rawToColumns(type: FieldType, value: Exclude<RawValue, null>): V
       cols.value_text = value as string;
       break;
     case "number":
-      cols.value_number = value as number;
+      cols.value_number = (value as number) === 0 ? 0 : (value as number); // normalise -0
       break;
     case "date":
       cols.value_date = value as string;

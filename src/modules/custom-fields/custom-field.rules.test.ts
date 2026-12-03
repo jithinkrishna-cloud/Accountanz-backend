@@ -82,6 +82,12 @@ describe("value cases (shared with the frontend)", () => {
     }
   });
 
+  it("normalises -0 to 0", () => {
+    const def = makeDef({ type: "number", settings: { decimals: 2, min: null, max: null } });
+    expect(Object.is(buildValueSchema(def, ctx).parse(-0), 0)).toBe(true);
+    expect(Object.is(rawToColumns("number", -0).value_number, 0)).toBe(true);
+  });
+
   it("trims text and turns empty into null", () => {
     const def = makeDef({ type: "text", settings: normalizeSettings("text", null) });
     expect(buildValueSchema(def, ctx).parse("  hi  ")).toBe("hi");

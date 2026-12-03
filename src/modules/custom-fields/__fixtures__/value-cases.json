@@ -232,6 +232,72 @@
     "valid": false
   },
   {
+    "name": "number: string with surrounding spaces",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2
+      }
+    },
+    "value": " 12 ",
+    "valid": false
+  },
+  {
+    "name": "number: negative zero is valid",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2
+      }
+    },
+    "value": -0,
+    "valid": true
+  },
+  {
+    "name": "number: float binary error 0.1+0.2",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2
+      }
+    },
+    "value": 0.30000000000000004,
+    "valid": false
+  },
+  {
+    "name": "number: float 1.005 fails at 2 decimals",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2
+      }
+    },
+    "value": 1.005,
+    "valid": false
+  },
+  {
+    "name": "number: 4 decimals valid",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 4
+      }
+    },
+    "value": 1.2345,
+    "valid": true
+  },
+  {
+    "name": "number: 5 digits with decimals 4",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 4
+      }
+    },
+    "value": 1.23456,
+    "valid": false
+  },
+  {
     "name": "date: valid",
     "definition": {
       "type": "date"
