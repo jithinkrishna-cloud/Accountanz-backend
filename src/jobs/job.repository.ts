@@ -157,7 +157,7 @@ export const listJobs = () =>
   query<JobRow>(
     `SELECT id, job_key, kind, recurring_seconds, run_at, status, attempts, max_attempts, locked_by, locked_until, last_started_at, last_finished_at,
             last_success_at, last_duration_ms, consecutive_failures, last_error, last_error_at
-       FROM jobs ORDER BY recurring_seconds IS NULL, kind, id DESC LIMIT 200`,
+       FROM jobs WHERE recurring_seconds IS NOT NULL OR status <> 'succeeded' ORDER BY recurring_seconds IS NULL, kind, id DESC LIMIT 200`,
   );
 
 /** Housekeeping: finished one-off jobs after 30 days. */

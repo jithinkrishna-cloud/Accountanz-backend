@@ -33,6 +33,7 @@ import { adminTimesheetRoutes } from "./timesheets/timesheet.routes.js";
 import { teamRoutes } from "./teams/team.routes.js";
 import { staffGroupRoutes } from "./staff-groups/staff-group.routes.js";
 import { workspaceRoutes } from "./workspace/workspace.routes.js";
+import { workflowAdminRoutes } from "./workflows/workflow.routes.js";
 import { accountantRequestAdminRoutes } from "./accountant-requests/accountant-request.routes.js";
 
 /** Everything under /api/admin requires a signed-in super_admin or ops_admin. */
@@ -58,6 +59,7 @@ adminRoutes.use("/reviews", reviewRoutes);
 adminRoutes.use("/documents", documentRoutes);
 adminRoutes.use("/closing", closingRoutes);
 adminRoutes.use("/compliance", complianceRoutes);
+adminRoutes.use("/workflows", workflowAdminRoutes);
 adminRoutes.use("/reports", reportRoutes);
 adminRoutes.use("/client-approvals", approvalRoutes);
 adminRoutes.use("/communication", communicationRoutes);

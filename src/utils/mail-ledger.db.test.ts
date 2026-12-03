@@ -33,6 +33,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("email delivery ledger (real D
   });
   afterAll(async () => {
     await execute(`DELETE FROM email_deliveries WHERE idempotency_key LIKE ?`, [`%${tag}%`]);
+    await pool.end(); // last: the inner block's clean-up runs first
   });
 
   it("sends a key once, however many times the job calls it", async () => {
@@ -104,7 +105,6 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("email delivery ledger (real D
     afterAll(async () => {
       await execute(`DELETE FROM clients WHERE id = ?`, [clientId]); // filings and their reminders cascade
       await execute(`DELETE FROM users WHERE id = ?`, [ownerId]); // and their notifications
-      await pool.end();
     });
 
     const mine = () => transport.sent.filter((m) => m.to === ownerEmail);

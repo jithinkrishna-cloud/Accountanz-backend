@@ -13,7 +13,10 @@ export const JOB_LABELS: Record<string, string> = {
   "meeting-rooms": "Video rooms for upcoming meetings",
   "meeting-recordings-purge": "Expired meeting recordings clean-up",
   ocr: "Invoice reading (OCR) queue",
-  housekeeping: "Old job and email delivery records clean-up",
+  housekeeping: "Old job, email delivery and workflow records clean-up",
+  "workflow-events": "Workflow rules: events to runs",
+  "workflow-dates": "Workflow rules: daily due-date check (08:00 IST)",
+  "workflow-run": "Workflow rule run",
 };
 
 /** A job is "late" when it should have run more than a minute ago (no server running it, or it's stuck). */

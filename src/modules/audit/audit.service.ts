@@ -9,6 +9,8 @@ export interface AuditEntry {
   clientId?: number | null;
   details?: string | null;
   outcome?: AuditOutcome | null;
+  /** Shown as who did it when there is no person, e.g. "Workflow: Escalate urgent tasks". */
+  actorLabel?: string | null;
   /** Request context (read-audit). Never put tokens, credentials or accounting payloads in any field. */
   endpoint?: string | null;
   requestId?: string | null;
@@ -20,13 +22,14 @@ export type AuditOutcome = "success" | "denied" | "failed";
 /** Records who did what. Pass the transaction connection when the change itself is transactional. */
 export async function recordAudit(actor: AuthUser | null, entry: AuditEntry, db: PoolConnection | typeof pool = pool) {
   await execute(
-    `INSERT INTO audit_logs (actor_id, actor_email, actor_role, client_id, action, entity_type, entity_id, details,
+    `INSERT INTO audit_logs (actor_id, actor_email, actor_role, actor_label, client_id, action, entity_type, entity_id, details,
                              outcome, endpoint, request_id, ip_address)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       actor?.id ?? null,
       actor?.email ?? null,
       actor?.role ?? null,
+      entry.actorLabel?.slice(0, 150) ?? null,
       entry.clientId ?? null,
       entry.action,
       entry.entityType,

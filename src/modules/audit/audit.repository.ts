@@ -15,8 +15,8 @@ function where(q: AuditFilters & { clientId?: number }) {
   const params: Param[] = [];
   if (q.q) {
     const like = `%${q.q}%`;
-    parts.push("(a.action LIKE ? OR a.actor_email LIKE ? OR u.full_name LIKE ? OR a.details LIKE ?)");
-    params.push(like, like, like, like);
+    parts.push("(a.action LIKE ? OR a.actor_email LIKE ? OR u.full_name LIKE ? OR a.actor_label LIKE ? OR a.details LIKE ?)");
+    params.push(like, like, like, like, like);
   }
   if (q.clientId) {
     parts.push("a.client_id = ?");
@@ -34,7 +34,7 @@ function where(q: AuditFilters & { clientId?: number }) {
   return { sql: parts.length ? `WHERE ${parts.join(" AND ")}` : "", params };
 }
 
-const COLUMNS = `a.id, a.created_at, a.action, a.actor_email, u.full_name AS actor_name, a.actor_role, a.entity_type, a.entity_id, a.details,
+const COLUMNS = `a.id, a.created_at, a.action, a.actor_email, COALESCE(u.full_name, a.actor_label) AS actor_name, a.actor_role, a.entity_type, a.entity_id, a.details,
                  a.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name`;
 const FROM = `FROM audit_logs a LEFT JOIN clients c ON c.id = a.client_id LEFT JOIN users u ON u.id = a.actor_id`;
 

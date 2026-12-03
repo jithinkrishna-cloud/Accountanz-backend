@@ -11,6 +11,7 @@ import { reportRoutes } from "./reports/report.routes.js";
 import { staffReviewRoutes } from "./reviews/review.routes.js";
 import { staffTaskRoutes } from "./tasks/task.routes.js";
 import { teamTimesheetRoutes } from "./timesheets/timesheet.routes.js";
+import { workflowTeamRoutes } from "./workflows/workflow.routes.js";
 import { workspaceRoutes } from "./workspace/workspace.routes.js";
 
 /**
@@ -31,3 +32,4 @@ teamRoutes.use("/reports", reportRoutes);
 teamRoutes.use("/client-approvals", approvalRoutes);
 teamRoutes.use("/communication", communicationRoutes);
 teamRoutes.use("/meetings", meetingRoutes);
+teamRoutes.use("/workflows", workflowTeamRoutes);

@@ -1,4 +1,5 @@
 import { withTransaction } from "../../database/connection.js";
+import { emitWorkflowEvent } from "../workflows/workflow.events.js";
 import { requestLabel } from "../../utils/cr.js";
 import * as docRepo from "../documents/document.repository.js";
 import { addRequestMessage } from "../documents/document.service.js";
@@ -160,7 +161,10 @@ export async function uploadDocument(actor: AuthUser, ctx: ClientContext, meta: 
         { clientId: ctx.clientId, requestId: request?.id ?? null, folderId: meta.folder_id ?? request?.folder_id ?? null, userId: actor.id, category: meta.category, period: meta.period ?? request?.period ?? null, path: key, name: file.originalname, mime: file.mimetype, size: file.size },
         conn,
       );
-      if (request) await repo.fulfilRequest(request.id, conn);
+      if (request) {
+        await repo.fulfilRequest(request.id, conn);
+        await emitWorkflowEvent(conn, { module: "request", type: "fulfilled", recordId: request.id, clientId: ctx.clientId, actorId: actor.id });
+      }
       await recordAudit(actor, { action: "Document uploaded", entityType: "Document", entityId: id, clientId: ctx.clientId, details: `${file.originalname}${request ? ` for "${requestLabel(request.id, request.description)}"` : ""}` }, conn);
       return { id, request };
     });
@@ -196,6 +200,7 @@ export async function attachExistingDocument(actor: AuthUser, ctx: ClientContext
       );
     }
     await repo.fulfilRequest(request.id, conn);
+    await emitWorkflowEvent(conn, { module: "request", type: "fulfilled", recordId: request.id, clientId: ctx.clientId, actorId: actor.id });
     await recordAudit(actor, { action: "Document sent for request", entityType: "Document", entityId: id, clientId: ctx.clientId, details: `${doc.file_name} for "${requestLabel(request.id, request.description)}" (from Document Centre)` }, conn);
     return { id, request, fileName: doc.file_name };
   });

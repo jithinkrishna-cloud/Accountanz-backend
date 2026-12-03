@@ -6,6 +6,7 @@ import { AppError } from "../../utils/app-error.js";
 import { deleteFile, openFile, saveFile } from "../../utils/file-storage.js";
 import { activeTeamRoles, clientScope, isAdmin, requireClientAccess, TASK_MANAGER_ROLES } from "../access/client-access.js";
 import { recordAudit } from "../audit/audit.service.js";
+import { emitWorkflowEvent } from "../workflows/workflow.events.js";
 import { notifyDocumentRequested } from "../notifications/notification.service.js";
 import { listFoldersForClients } from "../document-folders/document-folder.repository.js";
 import { assertStaffFolder, canSeeDocument, createRequestFolder, documentVisibility, folderPaths, moveDocument } from "../document-folders/document-folder.service.js";
@@ -105,6 +106,7 @@ export async function createRequest(actor: AuthUser, input: CreateRequestInput) 
     // Files sent for the request land in "<Mon YYYY> / <task> / <description>" (shared with the client and the team).
     const folderId = await createRequestFolder({ clientId: input.client_id, period: input.period, taskTitle: task.title, description: input.description, userId: actor.id }, conn);
     const requestId = await repo.insertRequest(input, actor.id, folderId, conn);
+    await emitWorkflowEvent(conn, { module: "request", type: "created", recordId: requestId, clientId: input.client_id, actorId: actor.id });
     await recordAudit(actor, { action: "Document requested", entityType: "DocumentRequest", entityId: requestId, clientId: input.client_id, details: requestLabel(requestId, input.description) }, conn);
     return requestId;
   });
@@ -136,6 +138,7 @@ export async function cancelRequest(actor: AuthUser, id: number) {
     const row = await repo.findRequest(id, conn);
     if (row?.status !== "open") throw AppError.conflict("Only open requests can be cancelled");
     await repo.cancelRequest(id, conn);
+    await emitWorkflowEvent(conn, { module: "request", type: "cancelled", recordId: id, clientId: existing.client_id, actorId: actor.id });
     await recordAudit(actor, { action: "Document request cancelled", entityType: "DocumentRequest", entityId: id, clientId: existing.client_id, details: `${existing.reference} · ${existing.description}` }, conn);
   });
   await onRequestCancelled(id, actor);
@@ -186,6 +189,9 @@ export async function addRequestMessage(actor: AuthUser, requestId: number, body
     const label = requestLabel(request.id, request.description);
     const threadId = (await repo.requestThreadId(requestId, conn)) ?? (await repo.insertRequestThread(requestId, request.client_id, label, actor.id, conn));
     const messageId = await repo.insertRequestMessage(threadId, actor.id, body, conn);
+    if (actor.role === "client_owner" || actor.role === "client_member") {
+      await emitWorkflowEvent(conn, { module: "request", type: "client_replied", recordId: requestId, clientId: request.client_id, actorId: actor.id, data: { message_id: messageId } });
+    }
     await recordAudit(actor, { action: "Request message sent", entityType: "DocumentRequest", entityId: requestId, clientId: request.client_id, details: label }, conn);
     return { request, label, messageId };
   });
@@ -214,6 +220,7 @@ export async function setRequestAssignee(actor: AuthUser, id: number, assigneeId
     const row = await repo.findRequest(id, conn);
     if (row?.status !== "open") throw AppError.conflict("Only open requests can be reassigned");
     await repo.setRequestAssignee(id, assigneeId, conn);
+    await emitWorkflowEvent(conn, { module: "request", type: "assigned", recordId: id, clientId: existing.client_id, actorId: actor.id, data: { assignee_id: assigneeId } });
     await recordAudit(
       actor,
       { action: "Request assigned", entityType: "DocumentRequest", entityId: id, clientId: existing.client_id, details: `${existing.reference} · ${existing.description}: ${existing.assignee_name ?? "Unassigned"} → ${person.full_name}` },

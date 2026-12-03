@@ -1,6 +1,13 @@
 import "dotenv/config";
 import { z } from "zod";
 
+/** Base64 of exactly 32 bytes (an AES-256 key). */
+export const journlTokenKeySchema = z
+  .string()
+  .refine((v) => /^[A-Za-z0-9+/]+={0,2}$/.test(v) && Buffer.from(v, "base64").length === 32, {
+    message: "must be base64 that decodes to exactly 32 bytes",
+  });
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
@@ -46,6 +53,11 @@ const schema = z.object({
   /** Invoice OCR service (base URL incl. /api/v1, and its X-API-Key). Without both, invoices aren't read automatically. */
   OCR_BASE_URL: z.url().optional(),
   OCR_API_KEY: z.string().min(1).optional(),
+  /** JournL read-only integration: API base URL (incl. /integration/v1), OAuth client credentials, and the base64 32-byte key that encrypts stored refresh tokens. Without all four, JournL is off. */
+  JOURNL_API_BASE_URL: z.url().optional(),
+  JOURNL_CLIENT_ID: z.string().min(1).optional(),
+  JOURNL_CLIENT_SECRET: z.string().min(1).optional(),
+  JOURNL_TOKEN_KEY: journlTokenKeySchema.optional(),
   STREAM_API_KEY: z.string().min(1).optional(),
   STREAM_API_SECRET: z.string().min(1).optional(),
   STREAM_WEBHOOK_SECRET: z.string().min(1).optional(),

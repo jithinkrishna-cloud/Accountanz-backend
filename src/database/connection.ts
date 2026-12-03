@@ -21,7 +21,7 @@ pool.pool.on("connection", (conn) => {
   conn.query("SET time_zone = '+00:00'");
 });
 
-type Executor = Pool | PoolConnection;
+export type Executor = Pool | PoolConnection;
 export type Param = string | number | boolean | null | Date;
 
 export async function query<T>(sql: string, params: Param[] = [], db: Executor = pool): Promise<T[]> {

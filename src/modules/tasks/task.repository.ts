@@ -306,7 +306,7 @@ export function listTeamForPeriod(clientIds: number[], periodStart: string, peri
   );
 }
 
-/** Inserts unless the (engagement, template item, period) task already exists. Returns true when created. */
+/** Inserts unless the (engagement, template item, period) task already exists. Returns the new id, or null when it existed. */
 export async function insertGeneratedTask(
   t: {
     clientId: number;
@@ -322,12 +322,12 @@ export async function insertGeneratedTask(
     clientVisible: boolean;
   },
   conn: PoolConnection,
-): Promise<boolean> {
+): Promise<number | null> {
   const r = await execute(
     `INSERT IGNORE INTO tasks (client_id, engagement_id, template_item_id, creation_source, period, title, checklist, created_by, assignee_id, reviewer_id, due_date, client_visible)
      VALUES (?, ?, ?, 'template', ?, ?, ?, ?, ?, ?, ?, ?)`,
     [t.clientId, t.engagementId, t.templateItemId, t.period, t.title, JSON.stringify(t.checklist), t.createdBy, t.assigneeId, t.reviewerId, t.dueDate, t.clientVisible],
     conn,
   );
-  return r.affectedRows === 1;
+  return r.affectedRows === 1 ? r.insertId : null;
 }
