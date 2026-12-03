@@ -1,0 +1,73 @@
+import nodemailer from "nodemailer";
+import { Resend } from "resend";
+import { env, isProd } from "../config/env.js";
+import { logger } from "./logger.js";
+
+import type { MailMessage, MailResult } from "./mailer.js";
+
+const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
+/** Development mail catcher (Mailpit). env.ts refuses MAIL_SMTP_URL in production; the isProd check is a second guard. */
+const smtp = !isProd && env.MAIL_SMTP_URL ? nodemailer.createTransport(env.MAIL_SMTP_URL) : null;
+const RETRY_DELAYS_MS = [1000, 3000];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Network errors, rate limits and server errors are worth retrying; other 4xx are not. */
+const retryable = (status: number | null | undefined) => status == null || status === 429 || status >= 500;
+
+/**
+ * Hands one email to the configured transport (Resend; Mailpit in development; the log when neither is set).
+ * Never throws. Only mailer.ts calls this: everything else uses sendMail, which also consults the delivery ledger.
+ */
+export async function transmit(message: MailMessage): Promise<MailResult> {
+  const recipients = Array.isArray(message.to) ? message.to : [message.to];
+  if (recipients.length === 0) return { sent: false };
+
+  // Development with a local catcher: deliver to the real recipients, since nothing leaves the machine.
+  if (smtp) {
+    try {
+      const info = await smtp.sendMail({ from: env.MAIL_FROM, to: recipients, subject: message.subject, html: message.html, text: message.text });
+      logger.info({ emailId: info.messageId, to: recipients, subject: message.subject }, "Email sent (dev SMTP)");
+      return { sent: true, id: info.messageId };
+    } catch (err) {
+      logger.error({ err, to: recipients, subject: message.subject }, "Email not sent (dev SMTP: is Mailpit running?)");
+      return { sent: false };
+    }
+  }
+
+  // Development: route everything to one inbox, keeping the intended recipient visible.
+  const redirect = !isProd && env.MAIL_REDIRECT_TO ? env.MAIL_REDIRECT_TO : null;
+  const to = redirect ? [redirect] : recipients;
+  const subject = redirect ? `[to ${recipients.join(", ")}] ${message.subject}` : message.subject;
+
+  if (!resend) {
+    logger.info({ to: recipients, subject }, `[mail not configured] ${message.text}`);
+    return { sent: false };
+  }
+
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const { data, error } = await resend.emails.send(
+        { from: env.MAIL_FROM, to, subject, html: message.html, text: message.text },
+        message.idempotencyKey ? { idempotencyKey: message.idempotencyKey } : undefined,
+      );
+      if (!error) {
+        logger.info({ emailId: data?.id, to: recipients, redirectedTo: redirect ?? undefined, subject: message.subject }, "Email sent");
+        return { sent: true, id: data?.id };
+      }
+      const status = (error as { statusCode?: number | null }).statusCode;
+      if (!retryable(status) || attempt >= RETRY_DELAYS_MS.length) {
+        logger.error({ to: recipients, subject: message.subject, status, error: error.message, name: error.name }, "Email not sent");
+        return { sent: false };
+      }
+    } catch (err) {
+      if (attempt >= RETRY_DELAYS_MS.length) {
+        logger.error({ err, to: recipients, subject: message.subject }, "Email not sent (network)");
+        return { sent: false };
+      }
+    }
+    await sleep(RETRY_DELAYS_MS[attempt]!);
+  }
+}
+
+/** Whether the transport itself drops a repeat of the same idempotency key (Resend does, for 24 hours). */
+export const providerDedupes = () => resend !== null && smtp === null;

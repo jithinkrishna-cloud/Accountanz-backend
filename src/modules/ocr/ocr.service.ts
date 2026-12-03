@@ -1,4 +1,7 @@
 import { buffer } from "node:stream/consumers";
+import type { JobRunner } from "../../jobs/job-runner.js";
+import { runSoon } from "../../jobs/job.repository.js";
+import { toCsv } from "../../utils/csv.js";
 import { withTransaction, type Param } from "../../database/connection.js";
 import type { AuthUser } from "../../types/auth.types.js";
 import { AppError } from "../../utils/app-error.js";
@@ -43,7 +46,6 @@ export async function queueOnUpload(doc: { id: number; client_id: number; catego
 // ── Worker ──
 
 let running = false;
-let timer: NodeJS.Timeout | null = null;
 
 /** One pass: send what's queued, check on what's being read. Safe to call often; passes never overlap. */
 export async function processDue() {
@@ -63,20 +65,13 @@ export async function processDue() {
 
 /** Runs a pass soon (after an upload) without waiting for the next tick. */
 export function kickWorker() {
-  setTimeout(() => void processDue(), 500).unref();
+  void runSoon("ocr").catch((err: unknown) => logger.error({ err }, "Couldn't schedule an OCR pass"));
 }
 
-export function startOcrWorker() {
-  if (timer || !ocrConfigured()) return;
-  timer = setInterval(() => void processDue(), CHECK_EVERY_SECONDS * 1000);
-  timer.unref();
-  kickWorker();
-  logger.info("OCR worker started");
-}
-
-export function stopOcrWorker() {
-  if (timer) clearInterval(timer);
-  timer = null;
+/** Every 10 seconds while OCR is configured: send queued invoices and collect results. */
+export function registerOcrJobs(runner: JobRunner) {
+  if (!ocrConfigured()) return;
+  runner.recurring("ocr", { everySeconds: CHECK_EVERY_SECONDS, firstDelaySeconds: 1, leaseSeconds: 120, run: () => processDue() });
 }
 
 async function send(row: repo.ExtractionRow) {
@@ -258,18 +253,10 @@ const CSV_COLUMNS = [
   ["Verified by", "verified_by_name"], ["Verified at", "verified_at"],
 ] as const;
 
-const cell = (v: unknown) => {
-  const s = v == null ? "" : String(v);
-  // Quote when needed; neutralise spreadsheet formulas.
-  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
-  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-};
-
 /** Verified invoices of one client as CSV, for entering in JournL. */
 export async function exportVerified(actor: AuthUser, q: { client_id: number; period?: string }) {
   await requireClientAccess(actor, q.client_id);
   const rows = await repo.listForClient(q.client_id, { period: q.period, status: "verified", visibility: documentVisibility(actor, "d") });
-  const lines = [CSV_COLUMNS.map(([h]) => h).join(","), ...rows.map((r) => CSV_COLUMNS.map(([, k]) => cell(r[k])).join(","))];
   await recordAudit(actor, { action: "Invoice data exported", entityType: "Client", entityId: q.client_id, clientId: q.client_id, details: `${rows.length} invoice(s)${q.period ? ` for ${q.period}` : ""}` });
-  return { csv: `﻿${lines.join("\r\n")}\r\n`, count: rows.length };
+  return { csv: toCsv(CSV_COLUMNS.map(([h]) => h), rows.map((r) => CSV_COLUMNS.map(([, k]) => r[k]))), count: rows.length };
 }

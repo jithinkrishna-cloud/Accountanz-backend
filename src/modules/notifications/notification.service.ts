@@ -317,7 +317,7 @@ export async function sendDocumentDueReminders() {
     for (const c of await repo.listClientContacts(r.client_id, "document_requests")) {
       if (!(await repo.claimClientEmail("document-due", String(r.id), c.id))) continue;
       const content = documentDueSoonEmail({ recipientName: c.full_name, clientName: r.client_name, description: requestLabel(r.id, r.description), period: r.period, dueDate: r.due_date });
-      const res = await sendMail({ to: c.email, ...content, idempotencyKey: `document-due/${r.id}/${c.email}` });
+      const res = await sendMail({ to: c.email, ...content, idempotencyKey: `document-due/${r.id}/${c.email}`, once: true });
       if (res.sent) sent += 1;
       else await repo.releaseClientEmail("document-due", String(r.id), c.id);
     }

@@ -3,6 +3,8 @@ export interface AuditLogRow {
   created_at: string;
   action: string;
   actor_email: string | null;
+  /** The person's current name (null for system entries or removed users). */
+  actor_name: string | null;
   actor_role: string | null;
   entity_type: string;
   entity_id: string | null;

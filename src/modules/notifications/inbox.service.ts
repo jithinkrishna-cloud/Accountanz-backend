@@ -1,4 +1,5 @@
 import { query } from "../../database/connection.js";
+import { type JobRunner, runSteps } from "../../jobs/job-runner.js";
 import { CLIENT_ROLES } from "../../types/auth.types.js";
 import { logger } from "../../utils/logger.js";
 import { isAdmin } from "../access/client-access.js";
@@ -108,24 +109,15 @@ export async function notifyOverdueTasks() {
   return n;
 }
 
-let timer: NodeJS.Timeout | null = null;
-
-/** Hourly: overdue-task notices, then delete old read notifications. */
-export function startNotificationJob() {
-  if (timer) return;
-  const run = () =>
-    void notifyOverdueTasks()
-      .then((n) => n && logger.info({ count: n }, "Overdue task notifications added"))
-      .catch((err) => logger.error({ err }, "Overdue task notifications failed"))
-      .then(() => repo.purgeOldRead())
-      .then((n) => n && logger.info({ count: n }, "Old read notifications deleted"))
-      .catch((err) => logger.error({ err }, "Notification clean-up failed"));
-  setTimeout(run, 5000).unref();
-  timer = setInterval(run, 60 * 60 * 1000);
-  timer.unref();
-}
-
-export function stopNotificationJob() {
-  if (timer) clearInterval(timer);
-  timer = null;
+/** Hourly: overdue-task notices (each once per task and due date), then delete old read notifications. */
+export function registerNotificationJobs(runner: JobRunner) {
+  runner.recurring("notifications", {
+    everySeconds: 60 * 60,
+    firstDelaySeconds: 5,
+    run: () =>
+      runSteps([
+        ["Overdue task notifications", async () => { const n = await notifyOverdueTasks(); if (n) logger.info({ count: n }, "Overdue task notifications added"); }],
+        ["Notification clean-up", async () => { const n = await repo.purgeOldRead(); if (n) logger.info({ count: n }, "Old read notifications deleted"); }],
+      ]),
+  });
 }

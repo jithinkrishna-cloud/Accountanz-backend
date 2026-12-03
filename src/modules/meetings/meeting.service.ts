@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import type { JobRunner } from "../../jobs/job-runner.js";
 import { AppError } from "../../utils/app-error.js";
 import { clientScope, isAdmin, requireClientAccess } from "../access/client-access.js";
 import { CLIENT_ROLES } from "../../types/auth.types.js";
@@ -147,7 +148,6 @@ export async function syncRecording(actor: import("../../types/auth.types.js").A
 // Scheduling already provisions right away; this catches meetings scheduled while Stream was down or not yet configured.
 
 const ROOM_EVERY_MS = 5 * 60_000;
-let roomTimer: NodeJS.Timeout | null = null;
 let roomRunning = false;
 
 export async function provisionMissingRooms() {
@@ -225,13 +225,11 @@ export async function pushMeetingLive(meetingId: number) {
 }
 
 const REMINDER_EVERY_MS = 60_000;
-let reminderTimer: NodeJS.Timeout | null = null;
 
 // ── Recording retention: recordings are kept 7 days after they end, then deleted from Stream ──
 
 export const RECORDING_KEEP_DAYS = 7;
 const PURGE_EVERY_MS = 6 * 60 * 60_000;
-let purgeTimer: NodeJS.Timeout | null = null;
 let purgeRunning = false;
 
 /**
@@ -267,32 +265,17 @@ export async function purgeExpiredRecordings() {
   return purged;
 }
 
-export function startMeetingRoomJob() {
-  if (roomTimer || reminderTimer) return;
+export function registerMeetingJobs(runner: JobRunner) {
   // Reminders work for every meeting (outside links too), so they don't depend on Stream; the bell gets them even
-  // without Web Push.
-  reminderTimer = setInterval(() => void pushMeetingReminders().catch((err) => logger.error({ err }, "Meeting reminder failed")), REMINDER_EVERY_MS);
-  reminderTimer.unref();
+  // without Web Push. Each push is claimed before it's sent, so a repeated run never pushes twice.
+  runner.recurring("meeting-reminders", { everySeconds: REMINDER_EVERY_MS / 1000, firstDelaySeconds: REMINDER_EVERY_MS / 1000, leaseSeconds: 120, run: () => pushMeetingReminders() });
   if (!pushEnabled()) logger.warn("Web Push isn't configured (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY): meeting alerts only reach open tabs and the bell");
   if (!streamEnabled()) {
     logger.warn("Stream isn't configured (STREAM_API_KEY / STREAM_API_SECRET): meetings without their own link get no video room");
     return;
   }
-  void provisionMissingRooms();
-  roomTimer = setInterval(() => void provisionMissingRooms(), ROOM_EVERY_MS);
-  roomTimer.unref();
-  void purgeExpiredRecordings();
-  purgeTimer = setInterval(() => void purgeExpiredRecordings(), PURGE_EVERY_MS);
-  purgeTimer.unref();
-}
-
-export function stopMeetingRoomJob() {
-  if (roomTimer) clearInterval(roomTimer);
-  if (purgeTimer) clearInterval(purgeTimer);
-  if (reminderTimer) clearInterval(reminderTimer);
-  reminderTimer = null;
-  roomTimer = null;
-  purgeTimer = null;
+  runner.recurring("meeting-rooms", { everySeconds: ROOM_EVERY_MS / 1000, run: () => provisionMissingRooms() });
+  runner.recurring("meeting-recordings-purge", { everySeconds: PURGE_EVERY_MS / 1000, leaseSeconds: 30 * 60, run: () => purgeExpiredRecordings() });
 }
 
 export async function configureStream() {

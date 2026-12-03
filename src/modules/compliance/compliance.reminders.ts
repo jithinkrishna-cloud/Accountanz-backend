@@ -78,7 +78,7 @@ export async function sendDueReminders() {
     });
     for (const [email, name] of recipients) {
       const content = complianceDueEmail({ recipientName: name, ownerName: f.owner_name, daysLeft: days, portal: "team", filing: { clientName: f.client_name, ruleName: ruleName(f.rule_code), periodLabel: f.period_label, dueDate: f.due_date } });
-      await sendMail({ to: email, ...content, idempotencyKey: `compliance/${f.id}/${kind.kind}/${email}` });
+      await sendMail({ to: email, ...content, idempotencyKey: `compliance/${f.id}/${kind.kind}/${email}`, once: true });
     }
     // Mark this and every less urgent one as done, so they never go out late.
     for (const k of reached) await execute(`INSERT IGNORE INTO compliance_reminders (filing_id, kind) VALUES (?, ?)`, [f.id, k.kind]);
@@ -126,7 +126,7 @@ export async function sendOverdueDigests() {
       link: (p) => (p === "app" ? null : `/${p}/compliance`),
     });
     const content = complianceDigestEmail({ recipientName: first.owner_name ?? "there", items: list.map(item), scope: "mine", portal: "team" });
-    await sendMail({ to: first.owner_email!, ...content, idempotencyKey: `compliance-digest/${userId}/${today()}` });
+    await sendMail({ to: first.owner_email!, ...content, idempotencyKey: `compliance-digest/${userId}/${today()}`, once: true });
     await execute(`INSERT IGNORE INTO compliance_digests (user_id, sent_on, items) VALUES (?, CURDATE(), ?)`, [userId, list.length]);
     sent++;
   }
@@ -142,7 +142,7 @@ export async function sendOverdueDigests() {
       link: "/admin/compliance",
     });
     const content = complianceDigestEmail({ recipientName: a.full_name, items: rows.map(item), scope: "all", portal: "admin" });
-    await sendMail({ to: a.email, ...content, idempotencyKey: `compliance-digest/${a.id}/${today()}` });
+    await sendMail({ to: a.email, ...content, idempotencyKey: `compliance-digest/${a.id}/${today()}`, once: true });
     await execute(`INSERT IGNORE INTO compliance_digests (user_id, sent_on, items) VALUES (?, CURDATE(), ?)`, [a.id, rows.length]);
     sent++;
   }
@@ -156,6 +156,7 @@ export async function runReminders() {
     if (due || digests) logger.info(`Compliance reminders: ${due} due reminder(s), ${digests} overdue digest(s)`);
   } catch (err) {
     logger.error({ err }, "Compliance reminders failed");
+    throw err; // so the job shows as failed; the steps after it still run
   }
 }
 

@@ -22,6 +22,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("task and request priority (re
 
   beforeAll(async () => {
     admin.id = (await execute(`INSERT INTO users (email, full_name, portal_role, status) VALUES (?, 'Admin', 'super_admin', 'active')`, [`${tag}-admin@example.test`])).insertId;
+    admin.email = `${tag}-admin@example.test`;
     clientId = (await execute(`INSERT INTO clients (legal_name, status) VALUES (?, 'active')`, [tag])).insertId;
     outsider = (await execute(`INSERT INTO users (email, full_name, portal_role, status) VALUES (?, 'Outsider', 'bookkeeper', 'active')`, [`${tag}@example.test`])).insertId;
     const add = async (key: string, status: string, priority: string, dueSql: string) => {
@@ -41,8 +42,9 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("task and request priority (re
   });
 
   afterAll(async () => {
+    // Audit rows first: deleting the client or the admin blanks their links, and the rows could no longer be found.
+    await execute(`DELETE FROM audit_logs WHERE client_id = ? OR actor_id = ?`, [clientId, admin.id]);
     await execute(`DELETE FROM clients WHERE id = ?`, [clientId]); // tasks and requests cascade
-    await execute(`DELETE FROM audit_logs WHERE client_id = ?`, [clientId]).catch(() => undefined);
     await execute(`DELETE FROM users WHERE email LIKE ?`, [`${tag}%`]);
     await pool.end();
   });

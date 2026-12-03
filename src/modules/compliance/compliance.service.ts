@@ -1,4 +1,5 @@
 import { withTransaction, type Param } from "../../database/connection.js";
+import { type JobRunner, runSteps } from "../../jobs/job-runner.js";
 import type { AuthUser } from "../../types/auth.types.js";
 import { AppError } from "../../utils/app-error.js";
 import { logger } from "../../utils/logger.js";
@@ -84,26 +85,23 @@ export async function generateAll() {
 
 // ── Background generation (daily; also at start-up) ──
 
-let timer: NodeJS.Timeout | null = null;
-export function startComplianceJob() {
-  if (timer) return;
-  const run = () =>
-    void generateAll()
-      .then((n) => n && logger.info(`Compliance: ${n} filing period(s) created`))
-      .catch((err) => logger.error({ err }, "Compliance generation failed"))
-      .then(runReminders)
-      .catch((err) => logger.error({ err }, "Compliance reminders failed"))
-      // Client document requests due tomorrow (same cadence; each reminder goes out once).
-      .then(() => sendDocumentDueReminders())
-      .then((n) => n && logger.info({ count: n }, "Document due reminders sent"))
-      .catch((err) => logger.error({ err }, "Document due reminders failed"));
-  setTimeout(run, 2000).unref();
-  timer = setInterval(run, 6 * 60 * 60 * 1000); // every 6 hours keeps the 75-day window topped up
-  timer.unref();
-}
-export function stopComplianceJob() {
-  if (timer) clearInterval(timer);
-  timer = null;
+/**
+ * Every 6 hours (keeps the 75-day window topped up): create filings, send compliance reminders, then remind clients
+ * of document requests due tomorrow. A failing step doesn't stop the next. Each reminder goes out once, even if the
+ * job runs again after a crash (claims, unique in-app events, and the email delivery ledger).
+ */
+export function registerComplianceJobs(runner: JobRunner) {
+  runner.recurring("compliance", {
+    everySeconds: 6 * 60 * 60,
+    firstDelaySeconds: 2,
+    leaseSeconds: 15 * 60,
+    run: () =>
+      runSteps([
+        ["Compliance generation", async () => { const n = await generateAll(); if (n) logger.info(`Compliance: ${n} filing period(s) created`); }],
+        ["Compliance reminders", () => runReminders()],
+        ["Document due reminders", async () => { const n = await sendDocumentDueReminders(); if (n) logger.info({ count: n }, "Document due reminders sent"); }],
+      ]),
+  });
 }
 
 // ── Views ──

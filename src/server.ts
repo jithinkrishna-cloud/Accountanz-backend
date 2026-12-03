@@ -1,26 +1,30 @@
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { pool } from "./database/connection.js";
-import { startOcrWorker, stopOcrWorker } from "./modules/ocr/ocr.service.js";
-import { startComplianceJob, stopComplianceJob } from "./modules/compliance/compliance.service.js";
-import { startMeetingRoomJob, stopMeetingRoomJob } from "./modules/meetings/meeting.service.js";
-import { startNotificationJob, stopNotificationJob } from "./modules/notifications/inbox.service.js";
+import { registerHousekeepingJobs } from "./jobs/housekeeping.js";
+import { jobRunner } from "./jobs/job-runner.js";
+import { registerComplianceJobs } from "./modules/compliance/compliance.service.js";
+import { registerMeetingJobs } from "./modules/meetings/meeting.service.js";
+import { registerNotificationJobs } from "./modules/notifications/inbox.service.js";
+import { registerOcrJobs } from "./modules/ocr/ocr.service.js";
 import { logger } from "./utils/logger.js";
+
+// Background jobs run from the jobs table: each runs on one server at a time, however many servers there are.
+registerOcrJobs(jobRunner);
+registerComplianceJobs(jobRunner);
+registerMeetingJobs(jobRunner);
+registerNotificationJobs(jobRunner);
+registerHousekeepingJobs(jobRunner);
 
 const server = createApp().listen(env.PORT, () => {
   logger.info(`Accountanz API listening on http://localhost:${env.PORT}`);
-  startOcrWorker();
-  startComplianceJob();
-  startMeetingRoomJob();
-  startNotificationJob();
+  jobRunner.start().catch((err: unknown) => logger.error({ err }, "Job runner didn't start"));
 });
 
 async function shutdown(signal: string) {
   logger.info(`${signal} received, shutting down`);
-  stopOcrWorker();
-  stopComplianceJob();
-  stopMeetingRoomJob();
-  stopNotificationJob();
+  // Let running jobs finish briefly; anything still running is taken over by another server after its lease.
+  await jobRunner.stop(5_000);
   server.close(async () => {
     await pool.end();
     process.exit(0);
