@@ -11,6 +11,7 @@ const m = vi.hoisted(() => ({
   memberGroups: vi.fn(),
   assignmentHistory: vi.fn(),
   personTasks: vi.fn(),
+  dailyTasks: vi.fn().mockResolvedValue([]),
   firmClients: vi.fn(),
   firmTeams: vi.fn(),
   reviewBacklog: vi.fn(),

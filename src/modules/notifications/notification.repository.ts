@@ -2,17 +2,18 @@ import { execute, query, queryOne } from "../../database/connection.js";
 import { activeAssignmentSql } from "../access/client-access.js";
 
 export interface Contact {
+  id: number;
   email: string;
   full_name: string;
 }
 
 export const findActiveContact = (userId: number | null) =>
-  userId ? queryOne<Contact>(`SELECT email, full_name FROM users WHERE id = ? AND status = 'active'`, [userId]) : Promise.resolve(null);
+  userId ? queryOne<Contact>(`SELECT id, email, full_name FROM users WHERE id = ? AND status = 'active'`, [userId]) : Promise.resolve(null);
 
 /** Client portal users who should hear about billing: owners, plus anyone allowed to approve. */
 export const listBillingContacts = (clientId: number) =>
   query<Contact>(
-    `SELECT u.email, u.full_name FROM client_users cu JOIN users u ON u.id = cu.user_id
+    `SELECT u.id, u.email, u.full_name FROM client_users cu JOIN users u ON u.id = cu.user_id
       WHERE cu.client_id = ? AND u.status = 'active' AND (cu.role = 'owner' OR cu.can_approve = 1)`,
     [clientId],
   );
@@ -32,7 +33,7 @@ export function findInvoiceForEmail(invoiceId: number) {
 /** The client's accounting team today (who should hear about client messages). */
 export const listClientTeamContacts = (clientId: number) =>
   query<Contact>(
-    `SELECT DISTINCT u.email, u.full_name FROM assignments a JOIN users u ON u.id = a.user_id
+    `SELECT DISTINCT u.id, u.email, u.full_name FROM assignments a JOIN users u ON u.id = a.user_id
       WHERE a.client_id = ? AND ${activeAssignmentSql("a")} AND u.status = 'active'`,
     [clientId],
   );
@@ -40,7 +41,7 @@ export const listClientTeamContacts = (clientId: number) =>
 /** A client's active owners (who receive proposals). */
 export const listOwnerContacts = (clientId: number) =>
   query<Contact>(
-    `SELECT u.email, u.full_name FROM client_users cu JOIN users u ON u.id = cu.user_id WHERE cu.client_id = ? AND cu.role = 'owner' AND u.status = 'active'`,
+    `SELECT u.id, u.email, u.full_name FROM client_users cu JOIN users u ON u.id = cu.user_id WHERE cu.client_id = ? AND cu.role = 'owner' AND u.status = 'active'`,
     [clientId],
   );
 
@@ -59,7 +60,7 @@ export const findProposalForEmail = (caseId: number) =>
 
 /** Active admins (who hear about companies registering themselves). */
 export const listAdminContacts = () =>
-  query<Contact>(`SELECT email, full_name FROM users WHERE portal_role IN ('super_admin', 'ops_admin') AND status = 'active'`);
+  query<Contact>(`SELECT id, email, full_name FROM users WHERE portal_role IN ('super_admin', 'ops_admin') AND status = 'active'`);
 
 export function findRegistrationForEmail(caseId: number) {
   return queryOne<{ client_id: number; company: string; gstin: string | null; state: string | null; owner_name: string; owner_email: string }>(
@@ -102,7 +103,7 @@ export async function monthSummary(clientId: number, period: string) {
 
 /** Active portal users of a client; with a preference, only those who haven't switched it off (default on). */
 export const listClientContacts = (clientId: number, pref?: ClientPref, approversOnly = false) =>
-  query<Contact & { id: number }>(
+  query<Contact>(
     `SELECT u.id, u.email, u.full_name FROM client_users cu JOIN users u ON u.id = cu.user_id
       WHERE cu.client_id = ? AND u.status = 'active'
         ${approversOnly ? "AND (cu.role = 'owner' OR cu.can_approve = 1)" : ""}
@@ -115,7 +116,7 @@ export const findClientName = async (clientId: number) =>
 
 /** Today's team on a client plus every staff member who has written in the thread (internal notes reach both). */
 export const listThreadStaff = (clientId: number, threadId: number) =>
-  query<Contact & { id: number }>(
+  query<Contact>(
     `SELECT DISTINCT u.id, u.email, u.full_name FROM users u
       WHERE u.status = 'active' AND u.portal_role NOT IN ('client_owner', 'client_member')
         AND (u.id IN (SELECT a.user_id FROM assignments a WHERE a.client_id = ? AND ${activeAssignmentSql("a")})

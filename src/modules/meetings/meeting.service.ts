@@ -11,6 +11,7 @@ import { configureStreamCallTypes, deleteCallRecording, ensureMeetingCall, gener
 import { logger } from "../../utils/logger.js";
 import { notifyMeetingLinkReady } from "../notifications/notification.service.js";
 import { pushEnabled, pushToUsers } from "../push/push.service.js";
+import { notifyInApp } from "../notifications/inbox.service.js";
 
 export const listMeetings = (actor: import("../../types/auth.types.js").AuthUser, q: MeetingListQuery) =>
   commRepo.listMeetings(q, clientScope(actor, "mt.client_id"));
@@ -179,14 +180,25 @@ const joinUrlFor = (m: { id: number; meeting_link: string | null }, role: string
 
 const REMINDER_MIN = 10;
 
-/** Push the 10-minute reminder for every meeting that's due (each once per start time). */
+/**
+ * The 10-minute reminder for every meeting that's due (each once per start time): always in the bell, and as a
+ * Web Push alert when push is set up.
+ */
 export async function pushMeetingReminders() {
-  if (!pushEnabled()) return 0;
   let n = 0;
   for (const m of await repo.meetingsDueReminder(REMINDER_MIN)) {
     if (!(await repo.claimReminderPush(m.id))) continue;
     const mins = Math.max(1, Math.round((new Date(`${m.starts_at.replace(" ", "T")}Z`).getTime() - Date.now()) / 60_000));
     const recipients = await repo.meetingRecipients(m.id);
+    await notifyInApp(recipients.map((r) => r.id), {
+      event: `meeting-reminder/${m.id}/${m.starts_at}`,
+      category: "meeting",
+      title: `${m.title} starts in ${mins} minute${mins === 1 ? "" : "s"}`,
+      body: `Meeting with ${m.client_name}`,
+      clientId: m.client_id,
+      link: (p) => `/${p}/meetings/${m.id}`,
+    });
+    if (!pushEnabled()) continue;
     const roles = new Map(recipients.map((r) => [r.id, r.portal_role]));
     n += await pushToUsers([...roles.keys()], (uid) => ({
       title: `${m.title} starts in ${mins} minute${mins === 1 ? "" : "s"}`,
@@ -257,13 +269,11 @@ export async function purgeExpiredRecordings() {
 
 export function startMeetingRoomJob() {
   if (roomTimer || reminderTimer) return;
-  // Reminders work for every meeting (outside links too), so they don't depend on Stream.
-  if (pushEnabled()) {
-    reminderTimer = setInterval(() => void pushMeetingReminders().catch((err) => logger.error({ err }, "Meeting reminder push failed")), REMINDER_EVERY_MS);
-    reminderTimer.unref();
-  } else {
-    logger.warn("Web Push isn't configured (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY): meeting alerts only reach open tabs");
-  }
+  // Reminders work for every meeting (outside links too), so they don't depend on Stream; the bell gets them even
+  // without Web Push.
+  reminderTimer = setInterval(() => void pushMeetingReminders().catch((err) => logger.error({ err }, "Meeting reminder failed")), REMINDER_EVERY_MS);
+  reminderTimer.unref();
+  if (!pushEnabled()) logger.warn("Web Push isn't configured (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY): meeting alerts only reach open tabs and the bell");
   if (!streamEnabled()) {
     logger.warn("Stream isn't configured (STREAM_API_KEY / STREAM_API_SECRET): meetings without their own link get no video room");
     return;

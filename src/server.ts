@@ -4,6 +4,7 @@ import { pool } from "./database/connection.js";
 import { startOcrWorker, stopOcrWorker } from "./modules/ocr/ocr.service.js";
 import { startComplianceJob, stopComplianceJob } from "./modules/compliance/compliance.service.js";
 import { startMeetingRoomJob, stopMeetingRoomJob } from "./modules/meetings/meeting.service.js";
+import { startNotificationJob, stopNotificationJob } from "./modules/notifications/inbox.service.js";
 import { logger } from "./utils/logger.js";
 
 const server = createApp().listen(env.PORT, () => {
@@ -11,6 +12,7 @@ const server = createApp().listen(env.PORT, () => {
   startOcrWorker();
   startComplianceJob();
   startMeetingRoomJob();
+  startNotificationJob();
 });
 
 async function shutdown(signal: string) {
@@ -18,6 +20,7 @@ async function shutdown(signal: string) {
   stopOcrWorker();
   stopComplianceJob();
   stopMeetingRoomJob();
+  stopNotificationJob();
   server.close(async () => {
     await pool.end();
     process.exit(0);

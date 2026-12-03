@@ -8,6 +8,7 @@ import { recordAudit } from "../audit/audit.service.js";
 import { createAssignment } from "../assignments/assignment.service.js";
 import type { ClientContext } from "../client-portal/client-portal.types.js";
 import { listAdminContacts } from "../notifications/notification.repository.js";
+import { notifyInApp } from "../notifications/inbox.service.js";
 import { queryOne } from "../../database/connection.js";
 import * as repo from "./accountant-request.repository.js";
 import type { AccountantRequestInput, DecisionInput } from "./accountant-request.validation.js";
@@ -82,7 +83,16 @@ export async function request(actor: AuthUser, ctx: ClientContext, accountantId:
 
   void (async () => {
     try {
-      for (const admin of await listAdminContacts()) {
+      const admins = await listAdminContacts();
+      await notifyInApp(admins.map((x) => x.id), {
+        event: `accountant-requested/${id}`,
+        category: "admin",
+        title: `${ctx.clientName} requested ${a.full_name}`,
+        body: `${kindText} · from ${actor.fullName}`,
+        clientId: ctx.clientId,
+        link: "/admin/accountant-requests",
+      });
+      for (const admin of admins) {
         const content = accountantRequestedEmail({
           recipientName: admin.full_name,
           clientName: ctx.clientName,
@@ -153,6 +163,14 @@ export async function decide(actor: AuthUser, id: number, input: DecisionInput) 
       if (!r.requested_by) return;
       const requester = await queryOne<{ email: string; full_name: string }>(`SELECT email, full_name FROM users WHERE id = ? AND status = 'active'`, [r.requested_by]);
       if (!requester) return;
+      await notifyInApp([r.requested_by], {
+        event: `accountant-request-decided/${id}`,
+        category: "admin",
+        title: `Your request for ${r.accountant_name} was ${input.decision}`,
+        body: input.note ?? `Decided by ${actor.fullName}`,
+        clientId: r.client_id,
+        link: "/app/team",
+      });
       const content = accountantRequestDecidedEmail({
         recipientName: requester.full_name,
         accountant: r.accountant_name,
@@ -169,6 +187,14 @@ export async function decide(actor: AuthUser, id: number, input: DecisionInput) 
   })();
   // The person handed over from is told only that their assignment ended: not why, and not what the client wrote.
   if (replaced && assignmentId) {
+    void notifyInApp([replaced.email], {
+      event: `assignment-ended/${replaced.id}`,
+      category: "admin",
+      title: `Your assignment on ${r.client_name} has ended`,
+      body: humanize(replaced.team_role),
+      clientId: r.client_id,
+      link: null,
+    });
     void sendMail({
       to: replaced.email,
       ...assignmentEndedEmail({ recipientName: replaced.full_name, clientName: r.client_name, role: humanize(replaced.team_role), endedOn: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) }),

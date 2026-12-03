@@ -3,6 +3,7 @@ import { complianceDigestEmail, complianceDueEmail, filingFiledEmail } from "../
 import { logger } from "../../utils/logger.js";
 import { sendMail } from "../../utils/mailer.js";
 import { listOwnerContacts } from "../notifications/notification.repository.js";
+import { dmy, notifyInApp } from "../notifications/inbox.service.js";
 import { activeAssignmentSql } from "../access/client-access.js";
 import { RULE_BY_CODE } from "./compliance.rules.js";
 
@@ -67,6 +68,14 @@ export async function sendDueReminders() {
     const recipients = new Map<string, string>();
     if (f.owner_email) recipients.set(f.owner_email, f.owner_name ?? "there");
     if (kind.kind !== "due_7") for (const fm of await financeManagers(f.client_id)) recipients.set(fm.email, fm.full_name);
+    await notifyInApp([...recipients.keys()], {
+      event: `compliance/${f.id}/${kind.kind}`,
+      category: "compliance",
+      title: `${ruleName(f.rule_code)} ${f.period_label} ${days === 0 ? "is due today" : `is due in ${days} day${days === 1 ? "" : "s"}`}`,
+      body: `${f.client_name} · due ${dmy(f.due_date)}`,
+      clientId: f.client_id,
+      link: (p) => (p === "app" ? null : `/${p}/compliance`),
+    });
     for (const [email, name] of recipients) {
       const content = complianceDueEmail({ recipientName: name, ownerName: f.owner_name, daysLeft: days, portal: "team", filing: { clientName: f.client_name, ruleName: ruleName(f.rule_code), periodLabel: f.period_label, dueDate: f.due_date } });
       await sendMail({ to: email, ...content, idempotencyKey: `compliance/${f.id}/${kind.kind}/${email}` });
@@ -109,6 +118,13 @@ export async function sendOverdueDigests() {
   for (const [userId, list] of byOwner) {
     if (already.has(userId)) continue;
     const first = list[0]!;
+    await notifyInApp([userId], {
+      event: `compliance-digest/${today()}`,
+      category: "compliance",
+      title: `${list.length} of your filing${list.length === 1 ? " is" : "s are"} overdue`,
+      body: list.slice(0, 3).map((r) => `${ruleName(r.rule_code)} ${r.period_label} (${r.client_name})`).join(", ") + (list.length > 3 ? "…" : ""),
+      link: (p) => (p === "app" ? null : `/${p}/compliance`),
+    });
     const content = complianceDigestEmail({ recipientName: first.owner_name ?? "there", items: list.map(item), scope: "mine", portal: "team" });
     await sendMail({ to: first.owner_email!, ...content, idempotencyKey: `compliance-digest/${userId}/${today()}` });
     await execute(`INSERT IGNORE INTO compliance_digests (user_id, sent_on, items) VALUES (?, CURDATE(), ?)`, [userId, list.length]);
@@ -118,6 +134,13 @@ export async function sendOverdueDigests() {
   const admins = await query<{ id: number; email: string; full_name: string }>(`SELECT id, email, full_name FROM users WHERE portal_role IN ('super_admin', 'ops_admin') AND status = 'active'`);
   for (const a of admins) {
     if (already.has(a.id) || byOwner.has(a.id)) continue;
+    await notifyInApp([a.id], {
+      event: `compliance-digest/${today()}`,
+      category: "compliance",
+      title: `${rows.length} filing${rows.length === 1 ? " is" : "s are"} overdue across clients`,
+      body: rows.slice(0, 3).map((r) => `${ruleName(r.rule_code)} ${r.period_label} (${r.client_name})`).join(", ") + (rows.length > 3 ? "…" : ""),
+      link: "/admin/compliance",
+    });
     const content = complianceDigestEmail({ recipientName: a.full_name, items: rows.map(item), scope: "all", portal: "admin" });
     await sendMail({ to: a.email, ...content, idempotencyKey: `compliance-digest/${a.id}/${today()}` });
     await execute(`INSERT IGNORE INTO compliance_digests (user_id, sent_on, items) VALUES (?, CURDATE(), ?)`, [a.id, rows.length]);
@@ -142,7 +165,16 @@ export async function notifyFiled(f: { id: number; client_id: number; client_nam
   try {
     const r = await execute(`INSERT IGNORE INTO compliance_reminders (filing_id, kind) VALUES (?, 'filed')`, [f.id]);
     if (!r.affectedRows) return; // already told (e.g. re-filed after a correction)
-    for (const c of await listOwnerContacts(f.client_id)) {
+    const owners = await listOwnerContacts(f.client_id);
+    await notifyInApp(owners.map((c) => c.id), {
+      event: `compliance-filed/${f.id}`,
+      category: "compliance",
+      title: `${ruleName(f.rule_code)} ${f.period_label} has been filed`,
+      body: `Acknowledgement ${ack} · filed on ${dmy(filedOn)}`,
+      clientId: f.client_id,
+      link: "/app/compliance",
+    });
+    for (const c of owners) {
       const content = filingFiledEmail({ recipientName: c.full_name, acknowledgementNo: ack, filedOn, filing: { clientName: f.client_name, ruleName: ruleName(f.rule_code), periodLabel: f.period_label, dueDate: f.due_date } });
       await sendMail({ to: c.email, ...content, idempotencyKey: `compliance-filed/${f.id}/${c.email}` });
     }

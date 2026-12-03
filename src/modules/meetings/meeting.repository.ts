@@ -106,8 +106,8 @@ export const markLiveEnded = (meetingId: number, sessionId: string | null) =>
 
 /** Meetings starting within `minutes` whose reminder wasn't pushed for this start time (a moved meeting gets a new one). */
 export const meetingsDueReminder = (minutes: number) =>
-  query<{ id: number; title: string; starts_at: string; meeting_link: string | null; client_name: string }>(
-    `SELECT mt.id, mt.title, mt.starts_at, mt.meeting_link, COALESCE(c.trade_name, c.legal_name) AS client_name
+  query<{ id: number; client_id: number; title: string; starts_at: string; meeting_link: string | null; client_name: string }>(
+    `SELECT mt.id, mt.client_id, mt.title, mt.starts_at, mt.meeting_link, COALESCE(c.trade_name, c.legal_name) AS client_name
        FROM meetings mt JOIN clients c ON c.id = mt.client_id
       WHERE mt.starts_at > UTC_TIMESTAMP() AND mt.starts_at <= UTC_TIMESTAMP() + INTERVAL ? MINUTE
         AND NOT (mt.reminder_pushed_for <=> mt.starts_at)

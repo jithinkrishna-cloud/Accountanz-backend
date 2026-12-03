@@ -13,6 +13,7 @@ import { notifyDocumentRequested } from "../notifications/notification.service.j
 import { findActiveContact } from "../notifications/notification.repository.js";
 import { RULE_BY_CODE } from "./compliance.rules.js";
 import type { FilingRow } from "./compliance.repository.js";
+import { notifyInApp } from "../notifications/inbox.service.js";
 
 /**
  * Where compliance meets the Document Centre:
@@ -76,6 +77,14 @@ export async function onRequestFulfilled(requestId: number, actor: AuthUser | nu
     if (f.assignee_id && f.assignee_id !== f.requested_by) {
       const owner = await findActiveContact(f.assignee_id);
       if (owner) {
+        await notifyInApp([owner.id], {
+          event: `compliance-docs/${f.id}/${requestId}`,
+          category: "compliance",
+          title: `Documents received for ${ruleName(f.rule_code)} ${f.period_label}`,
+          body: `${f.client_name} · the filing is back in progress`,
+          clientId: f.client_id,
+          link: (p) => (p === "app" ? null : `/${p}/compliance`),
+        });
         const content = documentsReceivedForFilingEmail({ recipientName: owner.full_name, filing: { clientName: f.client_name, ruleName: ruleName(f.rule_code), periodLabel: f.period_label, dueDate: f.due_date } });
         await sendMail({ to: owner.email, ...content, idempotencyKey: `compliance-docs/${f.id}/${requestId}` });
       }
