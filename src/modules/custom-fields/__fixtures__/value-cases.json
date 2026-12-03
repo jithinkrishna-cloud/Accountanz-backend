@@ -1,0 +1,415 @@
+[
+  {
+    "name": "text: plain string",
+    "definition": {
+      "type": "text"
+    },
+    "value": "Hello",
+    "valid": true
+  },
+  {
+    "name": "text: null clears",
+    "definition": {
+      "type": "text"
+    },
+    "value": null,
+    "valid": true
+  },
+  {
+    "name": "text: whitespace only becomes null",
+    "definition": {
+      "type": "text"
+    },
+    "value": "  ",
+    "valid": true
+  },
+  {
+    "name": "text: 255 chars ok",
+    "definition": {
+      "type": "text"
+    },
+    "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "valid": true
+  },
+  {
+    "name": "text: 256 chars over default",
+    "definition": {
+      "type": "text"
+    },
+    "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "valid": false
+  },
+  {
+    "name": "text: over tightened max_length",
+    "definition": {
+      "type": "text",
+      "settings": {
+        "max_length": 5
+      }
+    },
+    "value": "abcdef",
+    "valid": false
+  },
+  {
+    "name": "text: number is not text",
+    "definition": {
+      "type": "text"
+    },
+    "value": 12,
+    "valid": false
+  },
+  {
+    "name": "number: integer",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2
+      }
+    },
+    "value": 12,
+    "valid": true
+  },
+  {
+    "name": "number: two decimals",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2
+      }
+    },
+    "value": 12.5,
+    "valid": true
+  },
+  {
+    "name": "number: three decimals with decimals 2",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2
+      }
+    },
+    "value": 1.234,
+    "valid": false
+  },
+  {
+    "name": "number: fraction with decimals 0",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 0
+      }
+    },
+    "value": 1.5,
+    "valid": false
+  },
+  {
+    "name": "number: string 12",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2
+      }
+    },
+    "value": "12",
+    "valid": false
+  },
+  {
+    "name": "number: string 1e3",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2
+      }
+    },
+    "value": "1e3",
+    "valid": false
+  },
+  {
+    "name": "number: string with comma",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2
+      }
+    },
+    "value": "12,500",
+    "valid": false
+  },
+  {
+    "name": "number: below min",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2,
+        "min": 5,
+        "max": 10
+      }
+    },
+    "value": 4,
+    "valid": false
+  },
+  {
+    "name": "number: at min",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2,
+        "min": 5,
+        "max": 10
+      }
+    },
+    "value": 5,
+    "valid": true
+  },
+  {
+    "name": "number: above max",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2,
+        "min": 5,
+        "max": 10
+      }
+    },
+    "value": 11,
+    "valid": false
+  },
+  {
+    "name": "number: negative within range",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2,
+        "min": -10,
+        "max": 10
+      }
+    },
+    "value": -3.5,
+    "valid": true
+  },
+  {
+    "name": "number: just under 1e14",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 0
+      }
+    },
+    "value": 99999999999999,
+    "valid": true
+  },
+  {
+    "name": "number: exactly 1e14 rejected",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 0
+      }
+    },
+    "value": 100000000000000,
+    "valid": false
+  },
+  {
+    "name": "number: negative 1e14 rejected",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 0
+      }
+    },
+    "value": -100000000000000,
+    "valid": false
+  },
+  {
+    "name": "number: boolean is not a number",
+    "definition": {
+      "type": "number",
+      "settings": {
+        "decimals": 2
+      }
+    },
+    "value": true,
+    "valid": false
+  },
+  {
+    "name": "date: valid",
+    "definition": {
+      "type": "date"
+    },
+    "value": "2026-03-31",
+    "valid": true
+  },
+  {
+    "name": "date: leap day",
+    "definition": {
+      "type": "date"
+    },
+    "value": "2028-02-29",
+    "valid": true
+  },
+  {
+    "name": "date: 2026-02-30 is not real",
+    "definition": {
+      "type": "date"
+    },
+    "value": "2026-02-30",
+    "valid": false
+  },
+  {
+    "name": "date: non-leap 29 Feb",
+    "definition": {
+      "type": "date"
+    },
+    "value": "2027-02-29",
+    "valid": false
+  },
+  {
+    "name": "date: 1899-12-31 below range",
+    "definition": {
+      "type": "date"
+    },
+    "value": "1899-12-31",
+    "valid": false
+  },
+  {
+    "name": "date: 1900-01-01 lower bound",
+    "definition": {
+      "type": "date"
+    },
+    "value": "1900-01-01",
+    "valid": true
+  },
+  {
+    "name": "date: 2100-12-31 upper bound",
+    "definition": {
+      "type": "date"
+    },
+    "value": "2100-12-31",
+    "valid": true
+  },
+  {
+    "name": "date: 2101-01-01 above range",
+    "definition": {
+      "type": "date"
+    },
+    "value": "2101-01-01",
+    "valid": false
+  },
+  {
+    "name": "date: wrong format",
+    "definition": {
+      "type": "date"
+    },
+    "value": "31-03-2026",
+    "valid": false
+  },
+  {
+    "name": "date: datetime string",
+    "definition": {
+      "type": "date"
+    },
+    "value": "2026-03-31T00:00:00Z",
+    "valid": false
+  },
+  {
+    "name": "dropdown: active option",
+    "definition": {
+      "type": "dropdown",
+      "options": true
+    },
+    "value": 10,
+    "valid": true
+  },
+  {
+    "name": "dropdown: archived option",
+    "definition": {
+      "type": "dropdown",
+      "options": true
+    },
+    "value": 11,
+    "valid": false
+  },
+  {
+    "name": "dropdown: option id of another field",
+    "definition": {
+      "type": "dropdown",
+      "options": true
+    },
+    "value": 999,
+    "valid": false
+  },
+  {
+    "name": "dropdown: label string instead of id",
+    "definition": {
+      "type": "dropdown",
+      "options": true
+    },
+    "value": "Low",
+    "valid": false
+  },
+  {
+    "name": "dropdown: null clears",
+    "definition": {
+      "type": "dropdown",
+      "options": true
+    },
+    "value": null,
+    "valid": true
+  },
+  {
+    "name": "checkbox: true",
+    "definition": {
+      "type": "checkbox"
+    },
+    "value": true,
+    "valid": true
+  },
+  {
+    "name": "checkbox: false",
+    "definition": {
+      "type": "checkbox"
+    },
+    "value": false,
+    "valid": true
+  },
+  {
+    "name": "checkbox: string true",
+    "definition": {
+      "type": "checkbox"
+    },
+    "value": "true",
+    "valid": false
+  },
+  {
+    "name": "checkbox: number 1",
+    "definition": {
+      "type": "checkbox"
+    },
+    "value": 1,
+    "valid": false
+  },
+  {
+    "name": "staff: active id",
+    "definition": {
+      "type": "staff"
+    },
+    "value": 7,
+    "valid": true
+  },
+  {
+    "name": "staff: id not in active set",
+    "definition": {
+      "type": "staff"
+    },
+    "value": 8,
+    "valid": false
+  },
+  {
+    "name": "staff: string id",
+    "definition": {
+      "type": "staff"
+    },
+    "value": "seven-seven",
+    "valid": false
+  }
+]
