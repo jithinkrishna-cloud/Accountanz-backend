@@ -54,6 +54,23 @@ describe("publicPackages", () => {
   });
 });
 
+const st = vi.hoisted(() => ({ getSettings: vi.fn() }));
+vi.mock("../settings/settings.repository.js", () => ({ getSettings: st.getSettings }));
+
+describe("publicContact", () => {
+  it("shows only the firm's name, e-mail and phone, never tax ids or other settings", async () => {
+    const { publicContact } = await import("./public.routes.js");
+    st.getSettings.mockResolvedValue({ company_name: "Accountanz", email: "hello@firm.test", phone: "+91 1", gstin: "32ABCDE1234F1Z5", pan: "ABCDE1234F", address: "Kochi", gst_rate: 18 });
+    expect(await publicContact()).toEqual({ company_name: "Accountanz", email: "hello@firm.test", phone: "+91 1" });
+  });
+
+  it("turns blank details into null so the page hides them", async () => {
+    const { publicContact } = await import("./public.routes.js");
+    st.getSettings.mockResolvedValue({ company_name: "Accountanz", email: "", phone: null });
+    expect(await publicContact()).toEqual({ company_name: "Accountanz", email: null, phone: null });
+  });
+});
+
 describe("publicAccountantBySlug", () => {
   beforeEach(() => m.query.mockReset());
   const row = { id: 7, full_name: "Meera Joshi", role: "finance_manager", expertise: [], member_since: "2026-01-04" };

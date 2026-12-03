@@ -3,10 +3,12 @@ import rateLimit from "express-rate-limit";
 import { publicAccountants } from "../accountant-requests/accountant-request.repository.js";
 import { AppError } from "../../utils/app-error.js";
 import { listPackages } from "../packages/package.repository.js";
+import { getSettings } from "../settings/settings.repository.js";
 
 /**
  * Unauthenticated, read-only data for the public site. Keep everything here safe to show to anyone:
- * no contact details, rates or performance numbers. An accountant's id appears only inside their URL slug.
+ * no personal contact details, rates or performance numbers. The firm's own published e-mail and phone (Settings) are the
+ * one exception. An accountant's id appears only inside their URL slug.
  */
 export const publicRoutes = Router();
 
@@ -72,4 +74,15 @@ function parseRoles(v: unknown): string[] {
 publicRoutes.get("/packages", async (_req: Request, res: Response) => {
   res.setHeader("Cache-Control", "public, max-age=300");
   res.json({ items: await publicPackages() });
+});
+
+/** How to reach the firm, from Settings (the same details printed on invoices). Blank values stay null and are hidden. */
+export async function publicContact() {
+  const s = await getSettings();
+  return { company_name: s.company_name, email: s.email || null, phone: s.phone || null };
+}
+
+publicRoutes.get("/contact", async (_req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.json(await publicContact());
 });
