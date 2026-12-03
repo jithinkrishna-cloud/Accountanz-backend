@@ -1,5 +1,5 @@
 import type { PoolConnection } from "mysql2/promise";
-import { execute, query, withTransaction } from "../database/connection.js";
+import { execute, pool, query, withTransaction, type Executor } from "../database/connection.js";
 
 export interface ClaimedJob {
   id: number;
@@ -52,11 +52,21 @@ export async function upsertRecurring(kind: string, everySeconds: number, firstD
   );
 }
 
-/** Queues a one-off job. The same key twice is the same job: the second call changes nothing. */
-export async function enqueue(key: string, kind: string, payload: unknown, opts: { runAt?: Date; maxAttempts?: number; leaseSeconds?: number } = {}) {
+/**
+ * Queues a one-off job. The same key twice is the same job: the second call changes nothing.
+ * Pass `db` (a transaction connection) to queue the job atomically with the caller's own writes.
+ */
+export async function enqueue(
+  key: string,
+  kind: string,
+  payload: unknown,
+  opts: { runAt?: Date; maxAttempts?: number; leaseSeconds?: number } = {},
+  db: Executor = pool,
+) {
   const r = await execute(
     `INSERT IGNORE INTO jobs (job_key, kind, payload, run_at, max_attempts, lease_seconds) VALUES (?, ?, ?, ?, ?, ?)`,
     [key, kind, JSON.stringify(payload ?? null), (opts.runAt ?? new Date()).toISOString().slice(0, 23).replace("T", " "), opts.maxAttempts ?? RETRY_BACKOFF_SECONDS.length + 1, opts.leaseSeconds ?? 300],
+    db,
   );
   return r.affectedRows === 1;
 }

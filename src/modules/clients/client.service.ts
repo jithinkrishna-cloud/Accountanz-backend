@@ -8,6 +8,7 @@ import { findUserByEmail, insertUser } from "../users/user.repository.js";
 import type { AuthUser } from "../../types/auth.types.js";
 import { AppError } from "../../utils/app-error.js";
 import { recordAudit } from "../audit/audit.service.js";
+import { assertSoftwareChangeAllowed } from "../journl/journl.connection.service.js";
 import * as onboardingRepo from "../onboarding/onboarding.repository.js";
 import * as repo from "./client.repository.js";
 import type {
@@ -55,6 +56,7 @@ export async function updateClient(actor: AuthUser, id: number, input: ClientUpd
   const before = await repo.findClientById(id);
   if (!before) throw AppError.notFound("Client");
   await assertGstinFree(input.gstin, id);
+  if (input.accounting_software) await assertSoftwareChangeAllowed(id, input.accounting_software);
   await withTransaction(async (conn) => {
     await repo.updateClient(id, input, conn);
     await repo.mirrorRegistrationToTax(id, input.pan, input.gstin, conn);
