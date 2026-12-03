@@ -4,7 +4,7 @@ import { idParam, validate } from "../../middleware/validate.js";
 import * as controller from "./document.controller.js";
 import { moveDocumentSchema, renameFolderSchema } from "../document-folders/document-folder.validation.js";
 import { extractionExportQuerySchema, extractionListQuerySchema, extractionUpdateSchema } from "../ocr/ocr.validation.js";
-import { createRequestSchema, requestPrioritySchema, documentListQuerySchema, documentStatusSchema, requestListQuerySchema, staffCreateFolderSchema, staffFolderListQuerySchema, staffUploadSchema } from "./document.validation.js";
+import { createRequestSchema, requestAssigneeSchema, requestMessageSchema, requestPrioritySchema, documentListQuerySchema, documentStatusSchema, requestListQuerySchema, staffCreateFolderSchema, staffFolderListQuerySchema, staffUploadSchema } from "./document.validation.js";
 
 /** Mounted at /api/admin/documents and /api/team/documents; the service applies each user's client access. */
 export const documentRoutes = Router();
@@ -14,6 +14,9 @@ documentRoutes.post("/", documentUpload(), multipartFields(staffUploadSchema), c
 documentRoutes.get("/requests", validate({ query: requestListQuerySchema }), controller.requests);
 documentRoutes.post("/requests", validate({ body: createRequestSchema }), controller.createRequest);
 documentRoutes.post("/requests/:id/cancel", validate({ params: idParam }), controller.cancelRequest);
+documentRoutes.get("/requests/:id", validate({ params: idParam }), controller.getRequest);
+documentRoutes.post("/requests/:id/messages", validate({ params: idParam, body: requestMessageSchema }), controller.replyToRequest);
+documentRoutes.patch("/requests/:id/assignee", validate({ params: idParam, body: requestAssigneeSchema }), controller.setRequestAssignee);
 documentRoutes.patch("/requests/:id/priority", validate({ params: idParam, body: requestPrioritySchema }), controller.setRequestPriority);
 documentRoutes.get("/folders", validate({ query: staffFolderListQuerySchema }), controller.folders);
 documentRoutes.post("/folders", validate({ body: staffCreateFolderSchema }), controller.createFolder);

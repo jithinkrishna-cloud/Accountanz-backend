@@ -3,6 +3,7 @@
  * from the request, so a client user can only ever read their own company's rows.
  */
 import type { PoolConnection } from "mysql2/promise";
+import { crNumberSql } from "../../utils/cr.js";
 import { execute, pool, query, queryOne } from "../../database/connection.js";
 import { activeAssignmentSql } from "../access/client-access.js";
 import { MESSAGE_EDIT_SQL, MESSAGE_MENTIONS_SQL, messageTasksSql } from "../communication/communication.repository.js";
@@ -112,13 +113,16 @@ export const findDocument = (clientId: number, id: number) =>
   queryOne<{ id: number; file_name: string; file_path: string }>(`SELECT id, file_name, file_path FROM documents WHERE id = ? AND client_id = ?`, [id, clientId]);
 
 export const listRequests = (clientId: number) =>
-  query<{ id: number; description: string; due_date: string | null; period: string | null; status: string; priority: string; requested_by: string | null; requested_by_id: number | null; requested_by_role: string | null; files: number }>(
-    `SELECT r.id, r.description, r.due_date, r.period, r.status, r.priority, u.full_name AS requested_by, r.requested_by AS requested_by_id,
+  query<{ id: number; reference: string; description: string; due_date: string | null; period: string | null; status: string; priority: string; requested_by: string | null; requested_by_id: number | null; requested_by_role: string | null; assignee_name: string | null; messages: number; files: number }>(
+    `SELECT r.id, ${crNumberSql("r.id")} AS reference, r.description, r.due_date, r.period, r.status, r.priority, u.full_name AS requested_by, r.requested_by AS requested_by_id,
             COALESCE((SELECT a.team_role FROM assignments a WHERE a.user_id = r.requested_by AND a.client_id = r.client_id
                        ORDER BY a.status = 'active' DESC, FIELD(a.team_role, 'cfo', 'finance_manager', 'reviewer', 'bookkeeper') LIMIT 1), u.portal_role) AS requested_by_role,
+            ra.full_name AS assignee_name,
+            (SELECT COUNT(*) FROM messages m JOIN message_threads mt ON mt.id = m.thread_id WHERE mt.request_id = r.id) AS messages,
             (SELECT COUNT(*) FROM documents d WHERE d.request_id = r.id) AS files
-       FROM document_requests r LEFT JOIN users u ON u.id = r.requested_by
-      WHERE r.client_id = ? AND r.status <> 'cancelled'
+       FROM document_requests r LEFT JOIN users u ON u.id = r.requested_by LEFT JOIN users ra ON ra.id = r.assignee_id
+      -- Cancelled requests stay hidden unless they have a conversation, which stays readable.
+      WHERE r.client_id = ? AND (r.status <> 'cancelled' OR EXISTS (SELECT 1 FROM message_threads mt WHERE mt.request_id = r.id))
       ORDER BY r.status = 'open' DESC, r.due_date IS NULL, r.due_date, r.id`,
     [clientId],
   );
@@ -264,12 +268,12 @@ export const listThreads = (clientId: number) =>
             (SELECT m.body FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_body,
             (SELECT u.full_name FROM messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_author,
             (SELECT m.author_id FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_author_id
-       FROM message_threads t WHERE t.client_id = ? AND t.visibility = 'client' ORDER BY COALESCE(last_at, t.created_at) DESC`,
+       FROM message_threads t WHERE t.client_id = ? AND t.visibility = 'client' AND t.request_id IS NULL ORDER BY COALESCE(last_at, t.created_at) DESC`,
     [clientId],
   );
 
 export const findThread = (clientId: number, id: number) =>
-  queryOne<{ id: number; subject: string | null }>(`SELECT id, subject FROM message_threads WHERE id = ? AND client_id = ? AND visibility = 'client'`, [id, clientId]);
+  queryOne<{ id: number; subject: string | null }>(`SELECT id, subject FROM message_threads WHERE id = ? AND client_id = ? AND visibility = 'client' AND request_id IS NULL`, [id, clientId]);
 
 export const threadMessages = (threadId: number) =>
   query<MessageRow>(
@@ -400,7 +404,7 @@ export const memberThreads = (clientId: number, userId: number) =>
             (SELECT m.body FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_body,
             (SELECT u.full_name FROM messages m LEFT JOIN users u ON u.id = m.author_id WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_author
        FROM message_threads t
-      WHERE t.client_id = ? AND t.visibility = 'client' AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.author_id = ?)
+      WHERE t.client_id = ? AND t.visibility = 'client' AND t.request_id IS NULL AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.author_id = ?)
       ORDER BY COALESCE(last_at, t.created_at) DESC
       LIMIT 20`,
     [clientId, userId],

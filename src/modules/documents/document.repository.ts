@@ -1,4 +1,8 @@
 import type { PoolConnection } from "mysql2/promise";
+import { CR_OFFSET, crNumberSql } from "../../utils/cr.js";
+import { ADMIN_ROLES } from "../../types/auth.types.js";
+import { activeAssignmentSql } from "../access/client-access.js";
+import type { RequestMessage } from "./document.types.js";
 import { priorityOrderSql, type Priority } from "../../utils/priority.js";
 import { execute, query, queryOne, type Param } from "../../database/connection.js";
 import { offsetOf, type Paged } from "../../utils/pagination.js";
@@ -51,16 +55,23 @@ export async function insertDocument(input: StaffUploadInput, file: { key: strin
 }
 
 // ── Requests ──
-const REQUEST_FROM = `FROM document_requests r JOIN clients c ON c.id = r.client_id LEFT JOIN users u ON u.id = r.requested_by LEFT JOIN tasks tk ON tk.id = r.task_id`;
-const REQUEST_COLUMNS = `r.id, r.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, r.description,
-       u.email AS requested_by_email, r.due_date, r.period, r.status, r.priority, r.task_id, tk.title AS task_title, r.folder_id, r.created_at`;
+const REQUEST_FROM = `FROM document_requests r JOIN clients c ON c.id = r.client_id LEFT JOIN users u ON u.id = r.requested_by LEFT JOIN users ra ON ra.id = r.assignee_id LEFT JOIN tasks tk ON tk.id = r.task_id`;
+const REQUEST_COLUMNS = `r.id, ${crNumberSql("r.id")} AS reference, r.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, r.description,
+       u.email AS requested_by_email, r.due_date, r.period, r.status, r.priority, r.assignee_id, ra.full_name AS assignee_name,
+       (SELECT COUNT(*) FROM messages m JOIN message_threads mt ON mt.id = m.thread_id WHERE mt.request_id = r.id) AS messages,
+       r.task_id, tk.title AS task_title, r.folder_id, r.created_at`;
 
 export async function listRequests(q: RequestListQuery, scope: Scope): Promise<Paged<DocumentRequestRow>> {
   const where = ["r.status = ?", scope.sql];
   const params: Param[] = [q.status, ...scope.params];
   if (q.client_id) (where.push("r.client_id = ?"), params.push(q.client_id));
   if (q.priority) (where.push("r.priority = ?"), params.push(q.priority));
-  if (q.q) (where.push("(r.description LIKE ? OR c.legal_name LIKE ? OR c.trade_name LIKE ?)"), params.push(`%${q.q}%`, `%${q.q}%`, `%${q.q}%`));
+  if (q.q) {
+    // "CR-10042" or "10042" also finds that request.
+    const ref = /^(?:cr-?)?(\d{5,})$/i.exec(q.q.trim());
+    where.push(`(r.description LIKE ? OR c.legal_name LIKE ? OR c.trade_name LIKE ?${ref ? " OR r.id = ?" : ""})`);
+    params.push(`%${q.q}%`, `%${q.q}%`, `%${q.q}%`, ...(ref ? [Number(ref[1]) - CR_OFFSET] : []));
+  }
   const whereSql = `WHERE ${where.join(" AND ")}`;
   const items = await query<DocumentRequestRow>(
     `SELECT ${REQUEST_COLUMNS} ${REQUEST_FROM} ${whereSql} ORDER BY ${priorityOrderSql("r.priority")}, r.due_date IS NULL, r.due_date, r.id DESC LIMIT ? OFFSET ?`,
@@ -75,8 +86,9 @@ export const findRequest = (id: number, db?: PoolConnection) =>
 
 export async function insertRequest(input: CreateRequestInput, requesterId: number, folderId: number | null, conn: PoolConnection) {
   const r = await execute(
-    `INSERT INTO document_requests (client_id, task_id, requested_by, description, due_date, period, folder_id, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [input.client_id, input.task_id, requesterId, input.description, input.due_date, input.period, folderId, input.priority ?? "medium"],
+    // The person who asks handles the request until someone reassigns it.
+    `INSERT INTO document_requests (client_id, task_id, requested_by, assignee_id, description, due_date, period, folder_id, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [input.client_id, input.task_id, requesterId, requesterId, input.description, input.due_date, input.period, folderId, input.priority ?? "medium"],
     conn,
   );
   return r.insertId;
@@ -85,6 +97,50 @@ export async function insertRequest(input: CreateRequestInput, requesterId: numb
 export async function setRequestPriority(id: number, priority: Priority, conn: PoolConnection) {
   await execute(`UPDATE document_requests SET priority = ? WHERE id = ?`, [priority, id], conn);
 }
+
+export async function setRequestAssignee(id: number, assigneeId: number, conn: PoolConnection) {
+  await execute(`UPDATE document_requests SET assignee_id = ? WHERE id = ?`, [assigneeId, id], conn);
+}
+
+// ── Request conversations: one ordinary client-visible message thread per request ──
+export const requestThreadId = async (requestId: number, conn?: PoolConnection) =>
+  (await queryOne<{ id: number }>(`SELECT id FROM message_threads WHERE request_id = ?${conn ? " FOR UPDATE" : ""}`, [requestId], conn))?.id ?? null;
+
+export async function insertRequestThread(requestId: number, clientId: number, subject: string, userId: number, conn: PoolConnection) {
+  return (
+    await execute(
+      `INSERT INTO message_threads (client_id, request_id, subject, visibility, created_by) VALUES (?, ?, ?, 'client', ?)`,
+      [clientId, requestId, subject.slice(0, 200), userId],
+      conn,
+    )
+  ).insertId;
+}
+
+export async function insertRequestMessage(threadId: number, authorId: number, body: string, conn: PoolConnection) {
+  return (await execute(`INSERT INTO messages (thread_id, author_id, body) VALUES (?, ?, ?)`, [threadId, authorId, body], conn)).insertId;
+}
+
+/** The request's conversation, oldest first. Empty until someone writes. */
+export const requestMessages = (requestId: number) =>
+  query<RequestMessage>(
+    `SELECT m.id, m.body, m.created_at, u.full_name AS author, m.author_id, COALESCE(u.portal_role IN ('client_owner', 'client_member'), 0) AS from_client
+       FROM messages m JOIN message_threads t ON t.id = m.thread_id LEFT JOIN users u ON u.id = m.author_id
+      WHERE t.request_id = ? ORDER BY m.created_at, m.id`,
+    [requestId],
+  );
+
+/** Who can handle a client's requests: active staff assigned to the client today, and active admins. */
+export const eligibleAssignees = (clientId: number) =>
+  query<{ id: number; full_name: string; portal_role: string; team_roles: string | null }>(
+    `SELECT u.id, u.full_name, u.portal_role,
+            (SELECT GROUP_CONCAT(DISTINCT a.team_role ORDER BY a.team_role) FROM assignments a WHERE a.client_id = ? AND a.user_id = u.id AND ${activeAssignmentSql("a")}) AS team_roles
+       FROM users u
+      WHERE u.status = 'active'
+        AND (u.portal_role IN (${ADMIN_ROLES.map(() => "?").join(", ")})
+             OR EXISTS (SELECT 1 FROM assignments a WHERE a.client_id = ? AND a.user_id = u.id AND ${activeAssignmentSql("a")}))
+      ORDER BY u.portal_role IN (${ADMIN_ROLES.map(() => "?").join(", ")}), u.full_name`,
+    [clientId, ...ADMIN_ROLES, clientId, ...ADMIN_ROLES],
+  );
 
 export async function cancelRequest(id: number, conn: PoolConnection) {
   await execute(`UPDATE document_requests SET status = 'cancelled' WHERE id = ? AND status = 'open'`, [id], conn);

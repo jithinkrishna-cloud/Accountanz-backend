@@ -1,4 +1,6 @@
 ﻿import { approvalDecidedEmail, approvalRequestedEmail, clientMessageEmail, companyRegisteredEmail, documentRequestedEmail, documentDueSoonEmail, monthlySummaryEmail, meetingCancelledEmail, meetingRequestDeclinedEmail, meetingRequestedEmail, meetingScheduledEmail, mentionedEmail, proposalAcceptedEmail, proposalSentEmail, reportPublishedEmail, teamMessageEmail, documentReceivedEmail, sharedWithYouEmail, invoiceIssuedEmail, taskAssignedEmail, taskReviewedEmail, taskSubmittedEmail, workspaceSyncIssueEmail } from "../../emails/templates.js";
+import { requestLabel } from "../../utils/cr.js";
+import { eligibleAssignees } from "../documents/document.repository.js";
 import { logger } from "../../utils/logger.js";
 import { sendMail } from "../../utils/mailer.js";
 import { humanize } from "../../utils/format.js";
@@ -14,6 +16,8 @@ import { dmy, monthLabel, notifyInApp, type Portal } from "./inbox.service.js";
 /** The same page in each staff portal; client users get `client` (or nothing). */
 const staffPage = (admin: string, team: string, client: string | null = null) => (p: Portal) => (p === "admin" ? admin : p === "team" ? team : client);
 const meetingPage = (id: number) => (p: Portal) => `/${p}/meetings/${id}`;
+/** A client request, opened in each portal's request view. */
+const requestPage = (id: number) => (p: Portal) => (p === "app" ? `/app/requests?request=${id}` : `/${p}/documents?request=${id}`);
 
 async function safely(name: string, fn: () => Promise<unknown>) {
   try {
@@ -122,7 +126,7 @@ export const notifyInvoiceIssued = (invoiceId: number) =>
   });
 
 /** Client uploaded a file for a request: tell whoever asked for it. */
-export const notifyDocumentReceived = (requestedBy: number | null, d: { clientName: string; fileName: string; request: string; documentId: number; clientId?: number }) =>
+export const notifyDocumentReceived = (requestedBy: number | null, d: { clientName: string; fileName: string; request: string; documentId: number; clientId?: number; requestId?: number }) =>
   safely("document-received", async () => {
     const to = await repo.findActiveContact(requestedBy);
     if (!to) return;
@@ -132,7 +136,7 @@ export const notifyDocumentReceived = (requestedBy: number | null, d: { clientNa
       title: `${d.clientName} uploaded ${d.fileName}`,
       body: `For: ${d.request}`,
       clientId: d.clientId ?? null,
-      link: staffPage("/admin/documents", "/team/documents"),
+      link: d.requestId ? requestPage(d.requestId) : staffPage("/admin/documents", "/team/documents"),
     });
     const content = documentReceivedEmail({ recipientName: to.full_name, clientName: d.clientName, fileName: d.fileName, request: d.request });
     await sendMail({ to: to.email, ...content, idempotencyKey: `document-received/${d.documentId}` });
@@ -284,13 +288,13 @@ export const notifyDocumentRequested = (requestId: number, d: { clientId: number
     await notifyInApp((await repo.listClientContacts(d.clientId)).map((c) => c.id), {
       event: `document-requested/${requestId}`,
       category: "document",
-      title: `Document requested: ${d.description}`,
+      title: `Document requested: ${requestLabel(requestId, d.description)}`,
       body: `From ${d.requester}${d.dueDate ? ` · due ${dmy(d.dueDate)}` : ""}`,
       clientId: d.clientId,
-      link: "/app/requests",
+      link: `/app/requests?request=${requestId}`,
     });
     for (const c of await repo.listClientContacts(d.clientId, "document_requests")) {
-      const content = documentRequestedEmail({ recipientName: c.full_name, clientName, requester: d.requester, description: d.description, period: d.period, dueDate: d.dueDate });
+      const content = documentRequestedEmail({ recipientName: c.full_name, clientName, requester: d.requester, description: requestLabel(requestId, d.description), period: d.period, dueDate: d.dueDate });
       await sendMail({ to: c.email, ...content, idempotencyKey: `document-requested/${requestId}/${c.email}` });
     }
   });
@@ -305,14 +309,14 @@ export async function sendDocumentDueReminders() {
     await notifyInApp((await repo.listClientContacts(r.client_id)).map((c) => c.id), {
       event: `document-due/${r.id}/${r.due_date}`,
       category: "document",
-      title: `Due tomorrow: ${r.description}`,
+      title: `Due tomorrow: ${requestLabel(r.id, r.description)}`,
       body: `Upload it in your portal by ${dmy(r.due_date)}`,
       clientId: r.client_id,
-      link: "/app/requests",
+      link: `/app/requests?request=${r.id}`,
     });
     for (const c of await repo.listClientContacts(r.client_id, "document_requests")) {
       if (!(await repo.claimClientEmail("document-due", String(r.id), c.id))) continue;
-      const content = documentDueSoonEmail({ recipientName: c.full_name, clientName: r.client_name, description: r.description, period: r.period, dueDate: r.due_date });
+      const content = documentDueSoonEmail({ recipientName: c.full_name, clientName: r.client_name, description: requestLabel(r.id, r.description), period: r.period, dueDate: r.due_date });
       const res = await sendMail({ to: c.email, ...content, idempotencyKey: `document-due/${r.id}/${c.email}` });
       if (res.sent) sent += 1;
       else await repo.releaseClientEmail("document-due", String(r.id), c.id);
@@ -564,4 +568,57 @@ export const notifyWorkspaceSyncIssues = (spaceId: number, clientName: string, i
       const content = workspaceSyncIssueEmail({ recipientName: a.full_name, clientName, issues: list });
       await sendMail({ to: a.email, ...content, idempotencyKey: `workspace-sync-issue/${spaceId}/${issues.map((i) => i.userName).join(",")}/${a.email}` });
     }
+  });
+
+// — Client request conversations —
+type RequestNote = { requestId: number; label: string; clientId: number; author: string; body: string; messageId: number };
+
+/**
+ * The client wrote on a request: its assignee hears about it (in-app and email). With nobody assigned, or an assignee
+ * who has since left the client's team, the client's team is told instead, as for any client message.
+ */
+export const notifyRequestClientReply = (d: RequestNote & { clientName: string; assigneeId: number | null }) =>
+  safely("request-client-reply", async () => {
+    const onTeam = d.assigneeId ? (await eligibleAssignees(d.clientId)).some((a) => a.id === d.assigneeId) : false;
+    const assignee = onTeam ? await repo.findActiveContact(d.assigneeId) : null;
+    const to = assignee ? [assignee] : await repo.listClientTeamContacts(d.clientId);
+    await notifyInApp(
+      to.map((c) => c.id),
+      { event: `request-message/${d.messageId}`, category: "message", title: `${d.author} (${d.clientName}) replied on ${d.label}`, body: d.body, clientId: d.clientId, link: requestPage(d.requestId) },
+    );
+    for (const c of to) {
+      const content = clientMessageEmail({ recipientName: c.full_name, clientName: d.clientName, author: d.author, subject: d.label, body: d.body });
+      await sendMail({ to: c.email, ...content, idempotencyKey: `request-message/${d.messageId}/${c.email}` });
+    }
+  });
+
+/** Staff wrote on a request: the client's users hear about it, as for any staff reply. */
+export const notifyRequestStaffReply = (d: RequestNote & { authorId: number }) =>
+  safely("request-staff-reply", async () => {
+    const clientName = await repo.findClientName(d.clientId);
+    const to = (await repo.listClientContacts(d.clientId)).filter((c) => c.id !== d.authorId);
+    await notifyInApp(
+      to.map((c) => c.id),
+      { event: `request-message/${d.messageId}`, category: "message", title: `${d.author} replied on ${d.label}`, body: d.body, clientId: d.clientId, link: requestPage(d.requestId) },
+    );
+    for (const c of to) {
+      const content = teamMessageEmail({ recipientName: c.full_name, clientName, author: d.author, subject: d.label, body: d.body, forClient: true });
+      await sendMail({ to: c.email, ...content, idempotencyKey: `request-message/${d.messageId}/${c.email}` });
+    }
+  });
+
+/** A request was assigned to someone: they get an in-app notice (not when they assigned it to themself). */
+export const notifyRequestAssigned = (d: { requestId: number; label: string; clientId: number; assigneeId: number; by: string; at: number }) =>
+  safely("request-assigned", async () => {
+    const to = await repo.findActiveContact(d.assigneeId);
+    if (!to) return;
+    const clientName = await repo.findClientName(d.clientId);
+    await notifyInApp([to.id], {
+      event: `request-assigned/${d.requestId}/${d.assigneeId}/${d.at}`,
+      category: "document",
+      title: `${d.by} assigned ${d.label} to you`,
+      body: clientName,
+      clientId: d.clientId,
+      link: requestPage(d.requestId),
+    });
   });

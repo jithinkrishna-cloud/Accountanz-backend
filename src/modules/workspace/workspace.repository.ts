@@ -38,7 +38,7 @@ export async function clientActivity(scope: Scope) {
     `SELECT
        (SELECT COUNT(*) FROM document_requests r WHERE r.status = 'open' AND ${scope.sql.replaceAll("{c}", "r.client_id")}) AS open_requests,
        (SELECT COUNT(*) FROM client_approvals a WHERE a.status = 'pending' AND ${scope.sql.replaceAll("{c}", "a.client_id")}) AS pending_approvals,
-       (SELECT COUNT(*) FROM message_threads t WHERE t.visibility = 'client' AND ${scope.sql.replaceAll("{c}", "t.client_id")}
+       (SELECT COUNT(*) FROM message_threads t WHERE t.visibility = 'client' AND t.request_id IS NULL AND ${scope.sql.replaceAll("{c}", "t.client_id")}
           AND (SELECT u.portal_role IN ('client_owner', 'client_member') FROM messages m JOIN users u ON u.id = m.author_id
                 WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1)) AS awaiting_reply,
        (SELECT COUNT(*) FROM published_reports p WHERE p.published_date IS NULL AND ${scope.sql.replaceAll("{c}", "p.client_id")}) AS draft_reports`,
@@ -62,7 +62,7 @@ export const myClients = (userId: number, scope: Scope, period: string) =>
             (SELECT COUNT(*) FROM tasks t WHERE t.client_id = c.id AND ${OPEN_TASK}) AS open_tasks,
             (SELECT COUNT(*) FROM tasks t WHERE t.client_id = c.id AND ${OVERDUE}) AS overdue_tasks,
             (SELECT COUNT(*) FROM document_requests r WHERE r.client_id = c.id AND r.status = 'open') AS open_requests,
-            (SELECT COUNT(*) FROM message_threads t WHERE t.client_id = c.id AND t.visibility = 'client'
+            (SELECT COUNT(*) FROM message_threads t WHERE t.client_id = c.id AND t.visibility = 'client' AND t.request_id IS NULL
                AND (SELECT u.portal_role IN ('client_owner', 'client_member') FROM messages m JOIN users u ON u.id = m.author_id
                      WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1)) AS awaiting_reply,
             COALESCE((SELECT pc.status FROM period_closings pc WHERE pc.client_id = c.id AND pc.period = ?), 'open') AS closing_status

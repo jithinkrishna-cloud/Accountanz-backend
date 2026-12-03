@@ -47,6 +47,9 @@ export const teamMember = async (_req: Request, res: Response) => void res.json(
 
 export const documents = async (_req: Request, res: Response) => void res.json({ items: await service.getDocuments(ctx(res)) });
 export const requests = async (_req: Request, res: Response) => void res.json({ items: await service.getRequests(ctx(res)) });
+export const requestConversation = async (_req: Request, res: Response) => void res.json(await service.getRequestConversation(ctx(res), (res.locals.params as IdParam).id));
+export const replyToRequest = async (req: Request, res: Response) =>
+  void res.status(201).json(await service.replyToRequest(req.user!, ctx(res), (res.locals.params as IdParam).id, (req.body as { body: string }).body));
 export const reports = async (_req: Request, res: Response) => void res.json({ items: await service.getReports(ctx(res)) });
 export const approvals = async (_req: Request, res: Response) => void res.json({ items: await service.getApprovals(ctx(res)) });
 export const threads = async (_req: Request, res: Response) => void res.json({ items: await service.getThreads(ctx(res)) });

@@ -1,4 +1,8 @@
 import { withTransaction } from "../../database/connection.js";
+import { requestLabel } from "../../utils/cr.js";
+import * as docRepo from "../documents/document.repository.js";
+import { addRequestMessage } from "../documents/document.service.js";
+import { notifyRequestClientReply } from "../notifications/notification.service.js";
 import type { AuthUser } from "../../types/auth.types.js";
 import { AppError } from "../../utils/app-error.js";
 import { deleteFile, openFile, saveFile } from "../../utils/file-storage.js";
@@ -71,6 +75,22 @@ export async function getRequests(ctx: ClientContext) {
     };
   });
 }
+/** A request's conversation as the client sees it. Requests of another company get the same answer as missing ones. */
+export async function getRequestConversation(ctx: ClientContext, id: number) {
+  const r = await docRepo.findRequest(id);
+  if (!r || r.client_id !== ctx.clientId) throw AppError.notFound("Request");
+  return { id: r.id, reference: r.reference, status: r.status, assignee_name: r.assignee_name, can_reply: r.status === "open", messages: await docRepo.requestMessages(id) };
+}
+
+/** The client replies on a request: its assignee (or the client's team) is told. */
+export async function replyToRequest(actor: AuthUser, ctx: ClientContext, id: number, body: string) {
+  const r = await docRepo.findRequest(id);
+  if (!r || r.client_id !== ctx.clientId) throw AppError.notFound("Request");
+  const { label, messageId } = await addRequestMessage(actor, id, body);
+  void notifyRequestClientReply({ requestId: id, label, clientId: ctx.clientId, clientName: ctx.clientName, author: actor.fullName, body, messageId, assigneeId: r.assignee_id });
+  return getRequestConversation(ctx, id);
+}
+
 export const getReports = (ctx: ClientContext) => repo.listReports(ctx.clientId);
 export const getApprovals = (ctx: ClientContext) => repo.listApprovals(ctx.clientId);
 export const getThreads = (ctx: ClientContext) => repo.listThreads(ctx.clientId);
@@ -141,12 +161,12 @@ export async function uploadDocument(actor: AuthUser, ctx: ClientContext, meta: 
         conn,
       );
       if (request) await repo.fulfilRequest(request.id, conn);
-      await recordAudit(actor, { action: "Document uploaded", entityType: "Document", entityId: id, clientId: ctx.clientId, details: `${file.originalname}${request ? ` for "${request.description}"` : ""}` }, conn);
+      await recordAudit(actor, { action: "Document uploaded", entityType: "Document", entityId: id, clientId: ctx.clientId, details: `${file.originalname}${request ? ` for "${requestLabel(request.id, request.description)}"` : ""}` }, conn);
       return { id, request };
     });
     await queueOnUpload({ id: result.id, client_id: ctx.clientId, category: meta.category, mime_type: file.mimetype });
     if (result.request) await onRequestFulfilled(result.request.id, actor);
-    if (result.request) void notifyDocumentReceived(result.request.requested_by, { clientName: ctx.clientName, fileName: file.originalname, request: result.request.description, documentId: result.id });
+    if (result.request) void notifyDocumentReceived(result.request.requested_by, { clientName: ctx.clientName, fileName: file.originalname, request: requestLabel(result.request.id, result.request.description), documentId: result.id, clientId: ctx.clientId, requestId: result.request.id });
     return { id: result.id, fulfilled_request: result.request?.id ?? null };
   } catch (err) {
     await deleteFile(key);
@@ -176,11 +196,11 @@ export async function attachExistingDocument(actor: AuthUser, ctx: ClientContext
       );
     }
     await repo.fulfilRequest(request.id, conn);
-    await recordAudit(actor, { action: "Document sent for request", entityType: "Document", entityId: id, clientId: ctx.clientId, details: `${doc.file_name} for "${request.description}" (from Document Centre)` }, conn);
+    await recordAudit(actor, { action: "Document sent for request", entityType: "Document", entityId: id, clientId: ctx.clientId, details: `${doc.file_name} for "${requestLabel(request.id, request.description)}" (from Document Centre)` }, conn);
     return { id, request, fileName: doc.file_name };
   });
   await onRequestFulfilled(result.request.id, actor);
-  void notifyDocumentReceived(result.request.requested_by, { clientName: ctx.clientName, fileName: result.fileName, request: result.request.description, documentId: result.id });
+  void notifyDocumentReceived(result.request.requested_by, { clientName: ctx.clientName, fileName: result.fileName, request: requestLabel(result.request.id, result.request.description), documentId: result.id, clientId: ctx.clientId, requestId: result.request.id });
   return { id: result.id, fulfilled_request: result.request.id };
 }
 

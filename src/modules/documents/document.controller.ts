@@ -50,6 +50,18 @@ export async function setRequestPriority(req: Request, res: Response) {
   res.json(await service.setRequestPriority(req.user!, id(res), req.body as RequestPriorityInput));
 }
 
+export async function getRequest(req: Request, res: Response) {
+  res.json(await service.getRequestDetail(req.user!, id(res)));
+}
+
+export async function replyToRequest(req: Request, res: Response) {
+  res.status(201).json(await service.replyToRequest(req.user!, id(res), (req.body as { body: string }).body));
+}
+
+export async function setRequestAssignee(req: Request, res: Response) {
+  res.json(await service.setRequestAssignee(req.user!, id(res), (req.body as { assignee_id: number }).assignee_id));
+}
+
 export async function cancelRequest(req: Request, res: Response) {
   res.json(await service.cancelRequest(req.user!, id(res)));
 }

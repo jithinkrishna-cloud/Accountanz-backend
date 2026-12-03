@@ -54,6 +54,10 @@ export type DocumentListQuery = z.infer<typeof documentListQuerySchema>;
 export type RequestListQuery = z.infer<typeof requestListQuerySchema>;
 export type DocumentStatusInput = z.infer<typeof documentStatusSchema>;
 /** priority is optional for requests made inside the app (e.g. compliance), which start at Medium. */
+/** A message on a request's conversation (same limits as Messages). */
+export const requestMessageSchema = z.object({ body: z.string().trim().min(1, "Write a message").max(5000, "Keep messages under 5000 characters") });
+export const requestAssigneeSchema = z.object({ assignee_id: z.coerce.number({ error: "Pick someone" }).int().positive("Pick someone") });
+
 export type CreateRequestInput = Omit<z.infer<typeof createRequestSchema>, "priority"> & { priority?: z.infer<typeof createRequestSchema>["priority"] };
 export type RequestPriorityInput = z.infer<typeof requestPrioritySchema>;
 export type StaffUploadInput = z.infer<typeof staffUploadSchema>;

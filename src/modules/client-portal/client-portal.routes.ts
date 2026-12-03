@@ -1,4 +1,5 @@
 import { Router, type RequestHandler } from "express";
+import { requestMessageSchema } from "../documents/document.validation.js";
 import { authenticate } from "../../middleware/authenticate.js";
 import { authorize } from "../../middleware/authorize.js";
 import { documentUpload, multipartFields } from "../../middleware/upload.js";
@@ -52,6 +53,8 @@ clientPortalRoutes.put("/folders/:id/share", validate({ params: idParam, body: s
 clientPortalRoutes.put("/documents/:id/share", validate({ params: idParam, body: shareFolderSchema }), c.shareDocument);
 clientPortalRoutes.post("/requests/:id/attach", validate({ params: idParam, body: attachDocumentSchema }), c.attachToRequest);
 clientPortalRoutes.get("/requests", c.requests);
+clientPortalRoutes.get("/requests/:id/messages", validate({ params: idParam }), c.requestConversation);
+clientPortalRoutes.post("/requests/:id/messages", validate({ params: idParam, body: requestMessageSchema }), c.replyToRequest);
 clientPortalRoutes.get("/tasks", validate({ query: tasksQuerySchema }), c.tasks);
 clientPortalRoutes.get("/tasks/:id", validate({ params: idParam }), c.task);
 clientPortalRoutes.post("/tasks", validate({ body: clientTaskSchema }), c.createTask);

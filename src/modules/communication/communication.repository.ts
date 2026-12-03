@@ -15,7 +15,8 @@ const THREAD_COLUMNS = `t.id, t.client_id, COALESCE(c.trade_name, c.legal_name) 
 
 /** `userId` marks (and, with q.mentioned, limits to) threads where that person has been @mentioned. */
 export async function listThreads(q: ThreadListQuery, scope: Scope, userId: number): Promise<Paged<ThreadRow>> {
-  const where = [scope.sql];
+  // Request conversations live on their request, not in Messages.
+  const where = [scope.sql, "t.request_id IS NULL"];
   const params: Param[] = [...scope.params];
   const mentionsMe = `(SELECT COUNT(*) FROM message_mentions mm JOIN messages mx ON mx.id = mm.message_id WHERE mx.thread_id = t.id AND mm.user_id = ?)`;
   if (q.mentioned) (where.push(`${mentionsMe} > 0`), params.push(userId));
@@ -35,7 +36,7 @@ export async function listThreads(q: ThreadListQuery, scope: Scope, userId: numb
 }
 
 export const findThread = (id: number) =>
-  queryOne<ThreadRow>(`SELECT ${THREAD_COLUMNS} FROM message_threads t JOIN clients c ON c.id = t.client_id WHERE t.id = ?`, [id]);
+  queryOne<ThreadRow>(`SELECT ${THREAD_COLUMNS} FROM message_threads t JOIN clients c ON c.id = t.client_id WHERE t.id = ? AND t.request_id IS NULL`, [id]);
 
 export const threadMessages = (threadId: number) =>
   query<MessageRow>(

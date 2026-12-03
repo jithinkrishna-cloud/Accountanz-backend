@@ -1,4 +1,5 @@
 import { execute, queryOne, withTransaction } from "../../database/connection.js";
+import { requestLabel } from "../../utils/cr.js";
 import { documentsReceivedForFilingEmail } from "../../emails/compliance-templates.js";
 import type { AuthUser } from "../../types/auth.types.js";
 import { AppError } from "../../utils/app-error.js";
@@ -53,7 +54,7 @@ export async function requestFromClient(actor: AuthUser, f: FilingRow, input: { 
     // Compliance requests aren't tied to a task; the column allows that.
     const id = await docRepo.insertRequest({ client_id: f.client_id, task_id: null as unknown as number, description: input.description, period: periodOf(f.period_label), due_date: dueDate }, actor.id, folderId, conn);
     await execute(`UPDATE compliance_filings SET request_id = ?, status = 'waiting_client' WHERE id = ?`, [id, f.id], conn);
-    await recordAudit(actor, { action: "Document requested", entityType: "DocumentRequest", entityId: id, clientId: f.client_id, details: input.description }, conn);
+    await recordAudit(actor, { action: "Document requested", entityType: "DocumentRequest", entityId: id, clientId: f.client_id, details: requestLabel(id, input.description) }, conn);
     await recordAudit(actor, { action: "Filing updated", entityType: "ComplianceFiling", entityId: f.id, clientId: f.client_id, details: `${ruleName(f.rule_code)} ${f.period_label}: waiting on client · documents requested by ${dueDate}` }, conn);
     return id;
   });

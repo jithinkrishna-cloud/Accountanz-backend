@@ -32,6 +32,8 @@ export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 
 export interface DocumentRequestRow {
   id: number;
+  /** "CR-10042", derived from the id. */
+  reference: string;
   client_id: number;
   client_name: string;
   description: string;
@@ -40,9 +42,23 @@ export interface DocumentRequestRow {
   period: string | null;
   status: RequestStatus;
   priority: Priority;
+  /** The staff member handling the request (null = unassigned). */
+  assignee_id: number | null;
+  assignee_name: string | null;
+  /** Messages in the request's conversation. */
+  messages: number;
   task_id: number | null;
   task_title: string | null;
   /** The request's folder ("Nov 2026 / Bank statements"); null when it was deleted or predates request folders. */
   folder_id: number | null;
   created_at: string;
+}
+
+export interface RequestMessage {
+  id: number;
+  body: string;
+  created_at: string;
+  author: string | null;
+  author_id: number | null;
+  from_client: 0 | 1;
 }
