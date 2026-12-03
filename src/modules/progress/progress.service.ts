@@ -49,7 +49,7 @@ export async function listProgress(period = currentPeriod()) {
 /** One person's progress: headline numbers, per-client work, a 6-month trend, open tasks and recent reviews. */
 export async function personProgress(userId: number, period = currentPeriod()) {
   const months = recentPeriods(new Date(), TREND_MONTHS).reverse();
-  const [row, clients, trend, open, reviews, prof, groups, assignments] = await Promise.all([
+  const [row, clients, trend, open, reviews, prof, groups, assignments, daily] = await Promise.all([
     repo.findSummary(userId, monthRange(period)),
     repo.clientBreakdown(userId, period),
     repo.monthlyTrend(userId, monthRange(months[0]!).start, monthRange(months.at(-1)!).end),
@@ -58,6 +58,7 @@ export async function personProgress(userId: number, period = currentPeriod()) {
     repo.profile(userId),
     repo.memberGroups(userId),
     repo.assignmentHistory(userId),
+    repo.dailyTasks(userId, monthRange(period)),
   ]);
   if (!row) throw AppError.notFound("Team member");
 
@@ -97,6 +98,8 @@ export async function personProgress(userId: number, period = currentPeriod()) {
     })),
     open_tasks: open.map((t) => ({ ...t, overdue: Boolean(num(t.overdue)) })),
     recent_reviews: reviews,
+    /** Tasks due on each day of the month, by state (days with none are left out). */
+    daily: daily.map((d) => ({ date: d.date, completed: num(d.completed), in_progress: num(d.in_progress), overdue: num(d.overdue), not_started: num(d.not_started) })),
   };
 }
 

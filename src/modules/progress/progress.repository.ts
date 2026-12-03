@@ -121,6 +121,24 @@ export const openTasks = (userId: number) =>
     [userId],
   );
 
+/**
+ * The person's tasks due on each day of a month, by state: approved = completed; past due and not approved = overdue;
+ * otherwise in progress (started, submitted or returned) or not started. Days without tasks are left out.
+ */
+export const dailyTasks = (userId: number, range: MonthRange) =>
+  query<{ date: string; completed: number; in_progress: number; overdue: number; not_started: number }>(
+    `SELECT DATE_FORMAT(t.due_date, '%Y-%m-%d') AS date,
+            SUM(t.status = 'approved') AS completed,
+            SUM(t.status <> 'approved' AND t.due_date < CURDATE()) AS overdue,
+            SUM(t.status IN ('in_progress','submitted','returned') AND t.due_date >= CURDATE()) AS in_progress,
+            SUM(t.status = 'todo' AND t.due_date >= CURDATE()) AS not_started
+       FROM tasks t
+      WHERE t.assignee_id = ? AND t.due_date >= ? AND t.due_date < ?
+      GROUP BY t.due_date
+      ORDER BY t.due_date`,
+    [userId, range.start, range.end],
+  );
+
 /** The latest review decisions on the person's tasks. */
 export const recentReviews = (userId: number) =>
   query<{ id: number; task_id: number; task_title: string; client_name: string; decision: string; comments: string | null; reviewer_name: string | null; created_at: string }>(
