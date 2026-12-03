@@ -26,7 +26,7 @@ async function mapDuplicates<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
-    if (isDup(err, "uq_cfd_label")) {
+    if (isDup(err, "uq_cfd_label") || isDup(err, "uq_cfd_key")) {
       throw new AppError("CONFLICT", DUPLICATE_LABEL, { fieldErrors: { label: [DUPLICATE_LABEL] } });
     }
     if (isDup(err, "uq_cfo_label")) throw invalid("options", DUPLICATE_OPTIONS);
@@ -64,11 +64,10 @@ export async function createDefinition(actor: AuthUser, input: DefinitionCreateI
   assertDistinctLabels(options.map((o) => o.label));
   return withTransaction((conn) =>
     mapDuplicates(async () => {
-      if ((await repo.countActive(input.entity, conn)) >= LIMITS.activeFields) {
-        throw new AppError("VALIDATION_ERROR", TOO_MANY_FIELDS);
-      }
+      const active = (await repo.lockEntity(input.entity, conn)).filter((r) => !r.archived);
+      if (active.length >= LIMITS.activeFields) throw new AppError("VALIDATION_ERROR", TOO_MANY_FIELDS);
       const key = fieldKeyFrom(input.label, await repo.takenKeys(input.entity, conn));
-      const position = (await repo.maxActivePosition(input.entity, conn)) + 1;
+      const position = Math.max(0, ...active.map((r) => r.position)) + 1;
       const id = await repo.insertDefinition(
         {
           entity: input.entity,
@@ -150,7 +149,14 @@ function planOptions(before: CustomFieldDefinition, sent: NonNullable<Definition
   if (sent.length > LIMITS.options) throw invalid("options", `Up to ${LIMITS.options} options`);
   if (!sent.some((o) => !o.archived)) throw invalid("options", "Keep at least one active option");
   assertDistinctLabels(sent.map((o) => o.label));
-  return sent.map((o, i) => ({ ...(o.id === undefined ? {} : { id: o.id }), label: o.label, archived: o.archived ?? false, position: i + 1 }));
+  const current = new Map(before.options.map((o) => [o.id, o.archived]));
+  // Leaving `archived` out keeps the option's current state.
+  return sent.map((o, i) => ({
+    ...(o.id === undefined ? {} : { id: o.id }),
+    label: o.label,
+    archived: o.archived ?? (o.id === undefined ? false : current.get(o.id)!),
+    position: i + 1,
+  }));
 }
 
 export async function archiveDefinition(actor: AuthUser, id: number): Promise<CustomFieldDefinition> {
@@ -166,10 +172,13 @@ export async function archiveDefinition(actor: AuthUser, id: number): Promise<Cu
 
 export async function restoreDefinition(actor: AuthUser, id: number): Promise<CustomFieldDefinition> {
   return withTransaction(async (conn) => {
+    const entity = await repo.entityOf(id, conn);
+    if (!entity) throw AppError.notFound("Custom field");
+    const active = (await repo.lockEntity(entity, conn)).filter((r) => !r.archived);
     const before = await mustFind(id, conn);
     if (!before.archived) return before;
-    if ((await repo.countActive("client", conn)) >= LIMITS.activeFields) throw new AppError("VALIDATION_ERROR", TOO_MANY_FIELDS);
-    const position = (await repo.maxActivePosition("client", conn)) + 1;
+    if (active.length >= LIMITS.activeFields) throw new AppError("VALIDATION_ERROR", TOO_MANY_FIELDS);
+    const position = Math.max(0, ...active.map((r) => r.position)) + 1;
     await repo.setArchived(id, false, position, conn);
     const after = await reload(id, conn);
     await recordAudit(actor, definitionAuditEntry("restored", after), conn);
@@ -179,8 +188,9 @@ export async function restoreDefinition(actor: AuthUser, id: number): Promise<Cu
 
 export async function reorderDefinitions(actor: AuthUser, entity: EntityType, ids: number[]): Promise<CustomFieldDefinition[]> {
   return withTransaction(async (conn) => {
+    const locked = await repo.lockEntity(entity, conn);
+    const activeIds = new Set(locked.filter((r) => !r.archived).map((r) => r.id));
     const active = await repo.listDefinitions(entity, false, conn);
-    const activeIds = new Set(active.map((d) => d.id));
     if (ids.length !== activeIds.size || new Set(ids).size !== ids.length || ids.some((i) => !activeIds.has(i))) {
       throw new AppError("VALIDATION_ERROR", "Send every active field exactly once");
     }

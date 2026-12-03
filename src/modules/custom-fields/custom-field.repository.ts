@@ -96,10 +96,28 @@ export async function countActive(entity: EntityType, db: Db = pool): Promise<nu
   return Number(row?.n ?? 0);
 }
 
-/** Highest position among active fields (0 when there are none). */
-export async function maxActivePosition(entity: EntityType, db: Db = pool): Promise<number> {
-  const row = await queryOne<{ p: number | null }>("SELECT MAX(position) AS p FROM custom_field_definitions WHERE entity_type = ? AND archived_at IS NULL", [entity], db);
-  return Number(row?.p ?? 0);
+export interface LockedRow {
+  id: number;
+  position: number;
+  archived: boolean;
+}
+
+/**
+ * Locks every definition row of the entity, so concurrent creates, restores and reorders serialise. Call it first in
+ * the transaction; derive the active count and the highest position from these rows, not from later plain reads.
+ */
+export async function lockEntity(entity: EntityType, db: Db): Promise<LockedRow[]> {
+  const rows = await query<{ id: number; position: number; archived_at: string | null }>(
+    "SELECT id, position, archived_at FROM custom_field_definitions WHERE entity_type = ? ORDER BY id FOR UPDATE",
+    [entity],
+    db,
+  );
+  return rows.map((r) => ({ id: Number(r.id), position: r.position, archived: r.archived_at !== null }));
+}
+
+export async function entityOf(id: number, db: Db = pool): Promise<EntityType | null> {
+  const row = await queryOne<{ entity_type: EntityType }>("SELECT entity_type FROM custom_field_definitions WHERE id = ?", [id], db);
+  return row?.entity_type ?? null;
 }
 
 /** Every key ever used, archived included: keys are never reused. */
@@ -161,26 +179,33 @@ export interface OptionWrite {
   position: number;
 }
 
-/** Updates existing options (by id) and inserts new ones. An option already archived keeps its original archive time. */
+/**
+ * Updates existing options (by id) and inserts new ones. An option already archived keeps its original archive time.
+ * uq_cfo_label is checked per statement, so existing options being relabelled first move to a temporary unique label;
+ * that lets labels swap (Gold and Silver) or be reused by a new option in the same save.
+ */
 export async function upsertOptions(fieldId: number, options: OptionWrite[], db: Db = pool): Promise<void> {
-  for (const o of options) {
-    if (o.id !== undefined) {
-      await execute(
-        `UPDATE custom_field_options
-            SET label = ?, position = ?,
-                archived_at = CASE WHEN ? THEN COALESCE(archived_at, UTC_TIMESTAMP()) ELSE NULL END
-          WHERE id = ? AND field_id = ?`,
-        [o.label, o.position, o.archived, o.id, fieldId],
-        db,
-      );
-    } else {
-      await execute(
-        `INSERT INTO custom_field_options (field_id, label, position, archived_at)
-         VALUES (?, ?, ?, ${o.archived ? "UTC_TIMESTAMP()" : "NULL"})`,
-        [fieldId, o.label, o.position],
-        db,
-      );
-    }
+  const existing = options.filter((o) => o.id !== undefined);
+  for (const o of existing) {
+    await execute("UPDATE custom_field_options SET label = CONCAT(CHAR(1), id) WHERE id = ? AND field_id = ?", [o.id!, fieldId], db);
+  }
+  for (const o of existing) {
+    await execute(
+      `UPDATE custom_field_options
+          SET label = ?, position = ?,
+              archived_at = CASE WHEN ? THEN COALESCE(archived_at, UTC_TIMESTAMP()) ELSE NULL END
+        WHERE id = ? AND field_id = ?`,
+      [o.label, o.position, o.archived, o.id!, fieldId],
+      db,
+    );
+  }
+  for (const o of options.filter((x) => x.id === undefined)) {
+    await execute(
+      `INSERT INTO custom_field_options (field_id, label, position, archived_at)
+       VALUES (?, ?, ?, ${o.archived ? "UTC_TIMESTAMP()" : "NULL"})`,
+      [fieldId, o.label, o.position],
+      db,
+    );
   }
 }
 

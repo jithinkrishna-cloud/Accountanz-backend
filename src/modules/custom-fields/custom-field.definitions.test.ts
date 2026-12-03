@@ -6,8 +6,8 @@ const m = vi.hoisted(() => ({
   conn: { tag: "tx" },
   listDefinitions: vi.fn(),
   findDefinition: vi.fn(),
-  countActive: vi.fn(),
-  maxActivePosition: vi.fn(),
+  lockEntity: vi.fn(),
+  entityOf: vi.fn(),
   takenKeys: vi.fn(),
   insertDefinition: vi.fn(),
   updateDefinition: vi.fn(),
@@ -22,8 +22,8 @@ vi.mock("../audit/audit.service.js", () => ({ recordAudit: m.recordAudit }));
 vi.mock("./custom-field.repository.js", () => ({
   listDefinitions: m.listDefinitions,
   findDefinition: m.findDefinition,
-  countActive: m.countActive,
-  maxActivePosition: m.maxActivePosition,
+  lockEntity: m.lockEntity,
+  entityOf: m.entityOf,
   takenKeys: m.takenKeys,
   insertDefinition: m.insertDefinition,
   updateDefinition: m.updateDefinition,
@@ -68,6 +68,11 @@ const dropdown = (): CustomFieldDefinition =>
     ],
   });
 
+const locked = (n: number, archived = 0) => [
+  ...Array.from({ length: n }, (_, i) => ({ id: i + 1, position: i + 1, archived: false })),
+  ...Array.from({ length: archived }, (_, i) => ({ id: 1000 + i, position: 99, archived: true })),
+];
+
 async function failure(p: Promise<unknown>) {
   try {
     await p;
@@ -79,8 +84,8 @@ async function failure(p: Promise<unknown>) {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  m.countActive.mockResolvedValue(3);
-  m.maxActivePosition.mockResolvedValue(3);
+  m.lockEntity.mockResolvedValue(locked(3));
+  m.entityOf.mockResolvedValue("client");
   m.takenKeys.mockResolvedValue(new Set<string>());
   m.insertDefinition.mockResolvedValue(10);
   m.findDefinition.mockResolvedValue(def());
@@ -98,6 +103,21 @@ describe("createDefinition", () => {
     expect(out.id).toBe(10);
   });
 
+  it("locks the entity first and counts only active fields; archived ones do not count towards the limit or position", async () => {
+    m.lockEntity.mockResolvedValue(locked(49, 5));
+    await service.createDefinition(admin, input);
+    expect(m.lockEntity).toHaveBeenCalledWith("client", m.conn);
+    expect(m.lockEntity.mock.invocationCallOrder[0]).toBeLessThan(m.takenKeys.mock.invocationCallOrder[0]);
+    expect(m.insertDefinition).toHaveBeenCalledWith(expect.objectContaining({ position: 50 }), m.conn);
+  });
+
+  it("maps a duplicate generated key from the database to the same 409 label error", async () => {
+    m.insertDefinition.mockRejectedValue(Object.assign(new Error("Duplicate entry for key 'custom_field_definitions.uq_cfd_key'"), { code: "ER_DUP_ENTRY" }));
+    const e = await failure(service.createDefinition(admin, input));
+    expect(e.status).toBe(409);
+    expect(e.details).toEqual({ fieldErrors: { label: ["A field with this name already exists"] } });
+  });
+
   it("derives a unique key when the first one is taken", async () => {
     m.takenKeys.mockResolvedValue(new Set(["risk_rating"]));
     await service.createDefinition(admin, input);
@@ -105,7 +125,7 @@ describe("createDefinition", () => {
   });
 
   it("refuses a 51st active field", async () => {
-    m.countActive.mockResolvedValue(50);
+    m.lockEntity.mockResolvedValue(locked(50));
     const e = await failure(service.createDefinition(admin, input));
     expect(e.code).toBe("VALIDATION_ERROR");
     expect(e.status).toBe(400);
@@ -221,6 +241,30 @@ describe("updateDefinition", () => {
       );
     });
 
+    it("lets two options swap labels and passes the write plan to the repository", async () => {
+      await service.updateDefinition(admin, 11, { options: [{ id: 1, label: "Silver" }, { id: 2, label: "Gold" }] });
+      expect(m.upsertOptions).toHaveBeenCalledWith(11, [{ id: 1, label: "Silver", archived: false, position: 1 }, { id: 2, label: "Gold", archived: false, position: 2 }], m.conn);
+    });
+
+    it("lets a new option reuse the label of one being renamed", async () => {
+      await service.updateDefinition(admin, 11, { options: [{ label: "Gold" }, { id: 1, label: "Platinum" }, { id: 2, label: "Silver" }] });
+      expect(m.upsertOptions).toHaveBeenCalled();
+    });
+
+    it("keeps an option's archived state when the patch leaves archived out", async () => {
+      m.findDefinition.mockResolvedValue({ ...dropdown(), options: [{ id: 1, label: "Gold", position: 1, archived: false }, { id: 2, label: "Silver", position: 2, archived: true }] });
+      await service.updateDefinition(admin, 11, { options: [{ id: 1, label: "Gold" }, { id: 2, label: "Silver" }, { label: "New" }] });
+      expect(m.upsertOptions).toHaveBeenCalledWith(
+        11,
+        [
+          { id: 1, label: "Gold", archived: false, position: 1 },
+          { id: 2, label: "Silver", archived: true, position: 2 },
+          { label: "New", archived: false, position: 3 },
+        ],
+        m.conn,
+      );
+    });
+
     it("refuses to drop an existing option", async () => {
       const e = await failure(service.updateDefinition(admin, 11, { options: [{ id: 1, label: "Gold" }] }));
       expect(e.code).toBe("VALIDATION_ERROR");
@@ -289,13 +333,14 @@ describe("archiveDefinition / restoreDefinition", () => {
   it("restores to the last position", async () => {
     m.findDefinition.mockResolvedValueOnce(def({ archived: true, archived_at: "x" })).mockResolvedValueOnce(def({ position: 4 }));
     await service.restoreDefinition(admin, 10);
+    expect(m.lockEntity.mock.invocationCallOrder[0]).toBeLessThan(m.findDefinition.mock.invocationCallOrder[0]);
     expect(m.setArchived).toHaveBeenCalledWith(10, false, 4, m.conn);
     expect(m.recordAudit).toHaveBeenCalledWith(admin, expect.objectContaining({ action: "Custom field restored" }), m.conn);
   });
 
   it("refuses to restore when 50 fields are active", async () => {
     m.findDefinition.mockResolvedValue(def({ archived: true, archived_at: "x" }));
-    m.countActive.mockResolvedValue(50);
+    m.lockEntity.mockResolvedValue(locked(50, 1));
     const e = await failure(service.restoreDefinition(admin, 10));
     expect(e.code).toBe("VALIDATION_ERROR");
     expect(e.message).toBe("You can have up to 50 active custom fields");
@@ -312,6 +357,7 @@ describe("archiveDefinition / restoreDefinition", () => {
 
   it("returns 404 for an unknown field", async () => {
     m.findDefinition.mockResolvedValue(null);
+    m.entityOf.mockResolvedValue(null);
     expect((await failure(service.archiveDefinition(admin, 5))).code).toBe("NOT_FOUND");
     expect((await failure(service.restoreDefinition(admin, 5))).code).toBe("NOT_FOUND");
   });
@@ -322,7 +368,9 @@ describe("reorderDefinitions", () => {
 
   it("sets positions in the sent order and audits the new order", async () => {
     m.listDefinitions.mockResolvedValue(active);
+    m.lockEntity.mockResolvedValue([...locked(3), ...locked(0, 2)]);
     await service.reorderDefinitions(admin, "client", [3, 1, 2]);
+    expect(m.lockEntity.mock.invocationCallOrder[0]).toBeLessThan(m.listDefinitions.mock.invocationCallOrder[0]);
     expect(m.listDefinitions).toHaveBeenCalledWith("client", false, m.conn);
     expect(m.setPositions).toHaveBeenCalledWith([3, 1, 2], m.conn);
     expect(m.recordAudit).toHaveBeenCalledWith(admin, expect.objectContaining({ action: "Custom fields reordered", details: "C, A, B" }), m.conn);
@@ -330,6 +378,7 @@ describe("reorderDefinitions", () => {
 
   it.each([[[1, 2]], [[1, 2, 3, 4]], [[1, 2, 9]]])("refuses %j unless it matches the active fields exactly", async (ids) => {
     m.listDefinitions.mockResolvedValue(active);
+    m.lockEntity.mockResolvedValue(locked(3));
     const e = await failure(service.reorderDefinitions(admin, "client", ids));
     expect(e.code).toBe("VALIDATION_ERROR");
     expect(e.message).toBe("Send every active field exactly once");
