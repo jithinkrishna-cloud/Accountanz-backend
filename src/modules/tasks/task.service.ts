@@ -152,6 +152,7 @@ export async function createTask(actor: AuthUser, input: CreateTaskInput) {
         reviewerId: input.reviewer_id,
         dueDate: input.due_date,
         clientVisible: input.client_visible,
+        priority: input.priority,
       },
       conn,
     );
@@ -295,6 +296,7 @@ export async function updateTask(actor: AuthUser, id: number, input: UpdateTaskI
     if (input.period !== undefined && input.period !== task.period) changes.period = input.period;
     if (input.due_date !== undefined && input.due_date !== task.due_date) changes.due_date = input.due_date;
     if (input.client_visible !== undefined && input.client_visible !== task.client_visible) changes.client_visible = input.client_visible;
+    if (input.priority !== undefined && input.priority !== task.priority) changes.priority = input.priority;
     if (!Object.keys(changes).length) return;
     if (changes.period !== undefined) await assertPeriodOpen(task.client_id, changes.period, conn);
 

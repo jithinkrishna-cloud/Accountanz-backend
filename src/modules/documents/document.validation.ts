@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PRIORITIES } from "../../utils/priority.js";
 import { createFolderSchema } from "../document-folders/document-folder.validation.js";
 import { listQuerySchema } from "../../utils/pagination.js";
 import { periodSchema } from "../../utils/zod-helpers.js";
@@ -16,6 +17,7 @@ export const documentListQuerySchema = listQuerySchema.extend({
 
 export const requestListQuerySchema = listQuerySchema.extend({
   client_id: z.coerce.number().int().positive().optional(),
+  priority: z.enum(PRIORITIES).optional(),
   status: z.enum(REQUEST_STATUSES).default("open"),
 });
 
@@ -29,7 +31,11 @@ export const createRequestSchema = z.object({
   due_date: z.iso.date("Use a valid date").nullish().transform((v) => v ?? null),
   /** Requests are always for a task: the task decides the folder and tells the client which job it is for. */
   task_id: z.coerce.number({ error: "Pick the task this is for" }).int().positive("Pick the task this is for"),
+  priority: z.enum(PRIORITIES, { error: "Pick a priority" }).default("medium"),
 });
+
+/** Staff change an open request's priority. */
+export const requestPrioritySchema = z.object({ priority: z.enum(PRIORITIES, { error: "Pick a priority" }) });
 
 /** Staff upload (multipart fields), e.g. a document the client sent by e-mail or WhatsApp. */
 export const staffUploadSchema = z.object({
@@ -47,6 +53,8 @@ export const staffCreateFolderSchema = createFolderSchema.extend({ client_id: z.
 export type DocumentListQuery = z.infer<typeof documentListQuerySchema>;
 export type RequestListQuery = z.infer<typeof requestListQuerySchema>;
 export type DocumentStatusInput = z.infer<typeof documentStatusSchema>;
-export type CreateRequestInput = z.infer<typeof createRequestSchema>;
+/** priority is optional for requests made inside the app (e.g. compliance), which start at Medium. */
+export type CreateRequestInput = Omit<z.infer<typeof createRequestSchema>, "priority"> & { priority?: z.infer<typeof createRequestSchema>["priority"] };
+export type RequestPriorityInput = z.infer<typeof requestPrioritySchema>;
 export type StaffUploadInput = z.infer<typeof staffUploadSchema>;
 export type StaffCreateFolderInput = z.infer<typeof staffCreateFolderSchema>;

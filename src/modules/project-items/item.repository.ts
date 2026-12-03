@@ -66,7 +66,8 @@ export async function listItems(spaceId: number, q: ListItemsQuery): Promise<Pag
   }
   if (q.type) (where.push("i.type = ?"), params.push(q.type));
   if (q.status_id) (where.push("i.status_id = ?"), params.push(q.status_id));
-  if (q.priority) (where.push("i.priority = ?"), params.push(q.priority));
+  // The app shows "lowest" as Low (one four-level scale), so the Low filter includes it.
+  if (q.priority) (q.priority === "low" ? where.push("i.priority IN ('low', 'lowest')") : (where.push("i.priority = ?"), params.push(q.priority)));
   if (q.client_id) (where.push("i.client_id = ?"), params.push(q.client_id));
   if (q.parent_number) (where.push("p.number = ?"), params.push(q.parent_number));
   if (q.sprint === "none") where.push("i.sprint_id IS NULL");

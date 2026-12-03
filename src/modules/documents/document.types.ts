@@ -1,3 +1,4 @@
+import type { Priority } from "../../utils/priority.js";
 export const DOCUMENT_CATEGORIES = ["sales_invoice", "purchase_bill", "receipt", "bank_statement", "gst", "other"] as const;
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
 
@@ -38,6 +39,7 @@ export interface DocumentRequestRow {
   due_date: string | null;
   period: string | null;
   status: RequestStatus;
+  priority: Priority;
   task_id: number | null;
   task_title: string | null;
   /** The request's folder ("Nov 2026 / Bank statements"); null when it was deleted or predates request folders. */

@@ -1,4 +1,5 @@
 import type { PoolConnection } from "mysql2/promise";
+import { priorityOrderSql, type Priority } from "../../utils/priority.js";
 import { execute, query, queryOne, type Param } from "../../database/connection.js";
 import { offsetOf, type Paged } from "../../utils/pagination.js";
 import type { DocumentRequestRow, DocumentRow, DocumentStatus } from "./document.types.js";
@@ -52,16 +53,17 @@ export async function insertDocument(input: StaffUploadInput, file: { key: strin
 // ── Requests ──
 const REQUEST_FROM = `FROM document_requests r JOIN clients c ON c.id = r.client_id LEFT JOIN users u ON u.id = r.requested_by LEFT JOIN tasks tk ON tk.id = r.task_id`;
 const REQUEST_COLUMNS = `r.id, r.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, r.description,
-       u.email AS requested_by_email, r.due_date, r.period, r.status, r.task_id, tk.title AS task_title, r.folder_id, r.created_at`;
+       u.email AS requested_by_email, r.due_date, r.period, r.status, r.priority, r.task_id, tk.title AS task_title, r.folder_id, r.created_at`;
 
 export async function listRequests(q: RequestListQuery, scope: Scope): Promise<Paged<DocumentRequestRow>> {
   const where = ["r.status = ?", scope.sql];
   const params: Param[] = [q.status, ...scope.params];
   if (q.client_id) (where.push("r.client_id = ?"), params.push(q.client_id));
+  if (q.priority) (where.push("r.priority = ?"), params.push(q.priority));
   if (q.q) (where.push("(r.description LIKE ? OR c.legal_name LIKE ? OR c.trade_name LIKE ?)"), params.push(`%${q.q}%`, `%${q.q}%`, `%${q.q}%`));
   const whereSql = `WHERE ${where.join(" AND ")}`;
   const items = await query<DocumentRequestRow>(
-    `SELECT ${REQUEST_COLUMNS} ${REQUEST_FROM} ${whereSql} ORDER BY r.due_date IS NULL, r.due_date, r.id DESC LIMIT ? OFFSET ?`,
+    `SELECT ${REQUEST_COLUMNS} ${REQUEST_FROM} ${whereSql} ORDER BY ${priorityOrderSql("r.priority")}, r.due_date IS NULL, r.due_date, r.id DESC LIMIT ? OFFSET ?`,
     [...params, q.pageSize, offsetOf(q)],
   );
   const total = await queryOne<{ n: number }>(`SELECT COUNT(*) AS n ${REQUEST_FROM} ${whereSql}`, params);
@@ -73,11 +75,15 @@ export const findRequest = (id: number, db?: PoolConnection) =>
 
 export async function insertRequest(input: CreateRequestInput, requesterId: number, folderId: number | null, conn: PoolConnection) {
   const r = await execute(
-    `INSERT INTO document_requests (client_id, task_id, requested_by, description, due_date, period, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [input.client_id, input.task_id, requesterId, input.description, input.due_date, input.period, folderId],
+    `INSERT INTO document_requests (client_id, task_id, requested_by, description, due_date, period, folder_id, priority) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [input.client_id, input.task_id, requesterId, input.description, input.due_date, input.period, folderId, input.priority ?? "medium"],
     conn,
   );
   return r.insertId;
+}
+
+export async function setRequestPriority(id: number, priority: Priority, conn: PoolConnection) {
+  await execute(`UPDATE document_requests SET priority = ? WHERE id = ?`, [priority, id], conn);
 }
 
 export async function cancelRequest(id: number, conn: PoolConnection) {

@@ -12,7 +12,7 @@ import { queueOnUpload } from "../ocr/ocr.service.js";
 import { onRequestCancelled } from "../compliance/compliance.documents.js";
 import * as repo from "./document.repository.js";
 import type { DocumentRow, DocumentStatus } from "./document.types.js";
-import type { CreateRequestInput, DocumentListQuery, RequestListQuery, StaffUploadInput } from "./document.validation.js";
+import type { CreateRequestInput, DocumentListQuery, RequestListQuery, RequestPriorityInput, StaffUploadInput } from "./document.validation.js";
 
 /**
  * One document workflow for admins (every client) and accountants (clients they are assigned to today).
@@ -107,6 +107,21 @@ export async function createRequest(actor: AuthUser, input: CreateRequestInput) 
     return requestId;
   });
   void notifyDocumentRequested(id, { clientId: input.client_id, requester: actor.fullName, description: input.description, period: input.period, dueDate: input.due_date });
+  return (await repo.findRequest(id))!;
+}
+
+/** Staff re-prioritise an open request; fulfilled and cancelled ones keep theirs. */
+export async function setRequestPriority(actor: AuthUser, id: number, input: RequestPriorityInput) {
+  const existing = await repo.findRequest(id);
+  if (!existing) throw AppError.notFound("Request");
+  await requireClientAccess(actor, existing.client_id, "Request");
+  if (existing.priority === input.priority) return existing;
+  await withTransaction(async (conn) => {
+    const row = await repo.findRequest(id, conn);
+    if (row?.status !== "open") throw AppError.conflict("Only open requests can be re-prioritised");
+    await repo.setRequestPriority(id, input.priority, conn);
+    await recordAudit(actor, { action: "Request priority changed", entityType: "DocumentRequest", entityId: id, clientId: existing.client_id, details: `${existing.description}: ${existing.priority} → ${input.priority}` }, conn);
+  });
   return (await repo.findRequest(id))!;
 }
 

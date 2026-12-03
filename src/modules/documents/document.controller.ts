@@ -7,7 +7,7 @@ import type { MoveDocumentInput, RenameFolderInput } from "../document-folders/d
 import * as service from "./document.service.js";
 import * as ocr from "../ocr/ocr.service.js";
 import type { ExtractionUpdateInput } from "../ocr/ocr.validation.js";
-import type { CreateRequestInput, DocumentListQuery, DocumentStatusInput, RequestListQuery, StaffCreateFolderInput, StaffUploadInput } from "./document.validation.js";
+import type { CreateRequestInput, DocumentListQuery, DocumentStatusInput, RequestListQuery, RequestPriorityInput, StaffCreateFolderInput, StaffUploadInput } from "./document.validation.js";
 
 const id = (res: Response) => (res.locals.params as IdParam).id;
 const VIEWABLE = /^(application\/pdf|image\/(png|jpe?g|gif|webp))$/i;
@@ -44,6 +44,10 @@ export async function requests(req: Request, res: Response) {
 
 export async function createRequest(req: Request, res: Response) {
   res.status(201).json(await service.createRequest(req.user!, req.body as CreateRequestInput));
+}
+
+export async function setRequestPriority(req: Request, res: Response) {
+  res.json(await service.setRequestPriority(req.user!, id(res), req.body as RequestPriorityInput));
 }
 
 export async function cancelRequest(req: Request, res: Response) {

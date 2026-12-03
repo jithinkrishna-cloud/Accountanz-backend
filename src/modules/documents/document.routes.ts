@@ -4,7 +4,7 @@ import { idParam, validate } from "../../middleware/validate.js";
 import * as controller from "./document.controller.js";
 import { moveDocumentSchema, renameFolderSchema } from "../document-folders/document-folder.validation.js";
 import { extractionExportQuerySchema, extractionListQuerySchema, extractionUpdateSchema } from "../ocr/ocr.validation.js";
-import { createRequestSchema, documentListQuerySchema, documentStatusSchema, requestListQuerySchema, staffCreateFolderSchema, staffFolderListQuerySchema, staffUploadSchema } from "./document.validation.js";
+import { createRequestSchema, requestPrioritySchema, documentListQuerySchema, documentStatusSchema, requestListQuerySchema, staffCreateFolderSchema, staffFolderListQuerySchema, staffUploadSchema } from "./document.validation.js";
 
 /** Mounted at /api/admin/documents and /api/team/documents; the service applies each user's client access. */
 export const documentRoutes = Router();
@@ -14,6 +14,7 @@ documentRoutes.post("/", documentUpload(), multipartFields(staffUploadSchema), c
 documentRoutes.get("/requests", validate({ query: requestListQuerySchema }), controller.requests);
 documentRoutes.post("/requests", validate({ body: createRequestSchema }), controller.createRequest);
 documentRoutes.post("/requests/:id/cancel", validate({ params: idParam }), controller.cancelRequest);
+documentRoutes.patch("/requests/:id/priority", validate({ params: idParam, body: requestPrioritySchema }), controller.setRequestPriority);
 documentRoutes.get("/folders", validate({ query: staffFolderListQuerySchema }), controller.folders);
 documentRoutes.post("/folders", validate({ body: staffCreateFolderSchema }), controller.createFolder);
 documentRoutes.patch("/folders/:id", validate({ params: idParam, body: renameFolderSchema }), controller.renameFolder);

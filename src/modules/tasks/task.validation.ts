@@ -1,16 +1,21 @@
 import { z } from "zod";
 import { listQuerySchema } from "../../utils/pagination.js";
+import { PRIORITIES } from "../../utils/priority.js";
 import { optionalText, periodSchema } from "../../utils/zod-helpers.js";
 import { TASK_SOURCES, TASK_STATUSES } from "./task.types.js";
 
-/** open = to do / in progress / returned; overdue and due_week are open tasks by due date; review = submitted; done = approved. */
-export const TASK_VIEWS = ["open", "overdue", "due_week", "review", "done"] as const;
+/**
+ * open = to do / in progress / returned; overdue and due_week are open tasks by due date; not_started = to do;
+ * priority_today = open High/Urgent tasks due today or already overdue; review = submitted; done = approved.
+ */
+export const TASK_VIEWS = ["open", "overdue", "due_week", "not_started", "priority_today", "review", "done"] as const;
 
 export const taskListQuerySchema = listQuerySchema.extend({
   status: z.enum(TASK_STATUSES).optional(),
   period: periodSchema.optional(),
   source: z.enum(TASK_SOURCES).optional(),
   client_id: z.coerce.number().int().positive().optional(),
+  priority: z.enum(PRIORITIES).optional(),
   /** Accountant portal: "mine" = assigned to me, "clients" = every task on my clients (managers only). */
   scope: z.enum(["mine", "clients"]).default("mine"),
   /** Quick views on the list: what needs attention first. */
@@ -39,14 +44,17 @@ const taskFields = {
   checklist: checklistTexts,
 };
 
+const prioritySchema = z.enum(PRIORITIES, { error: "Pick a priority" });
+
 export const createTaskSchema = z.object({
   client_id: z.coerce.number().int().positive("Pick a client"),
   engagement_id: z.coerce.number().int().positive("Pick an engagement"),
   ...taskFields,
+  priority: prioritySchema.default("medium"),
 });
 
 export const updateTaskSchema = z
-  .object(taskFields)
+  .object({ ...taskFields, priority: prioritySchema })
   .partial()
   .refine((v) => Object.keys(v).length > 0, "Nothing to update");
 

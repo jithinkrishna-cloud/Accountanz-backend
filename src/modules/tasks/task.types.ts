@@ -1,4 +1,6 @@
-export const TASK_STATUSES = ["todo", "in_progress", "submitted", "returned", "approved"] as const;
+import type { Priority } from "../../utils/priority.js";
+
+export const TASK_STATUSES =["todo", "in_progress", "submitted", "returned", "approved"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export const TASK_SOURCES = ["template", "manual"] as const;
 export type TaskSource = (typeof TASK_SOURCES)[number];
@@ -11,6 +13,7 @@ export interface TaskListRow {
   title: string;
   period: string;
   status: TaskStatus;
+  priority: Priority;
   due_date: string | null;
   client_id: number;
   client_name: string;
@@ -38,6 +41,7 @@ export interface TaskRecord {
   description: string | null;
   checklist: ChecklistItem[];
   status: TaskStatus;
+  priority: Priority;
   due_date: string | null;
   client_visible: boolean;
   submitted_at: string | null;

@@ -1,6 +1,7 @@
 import type { PoolConnection } from "mysql2/promise";
 import { execute, pool, query, queryOne, type Param } from "../../database/connection.js";
 import { offsetOf, type Paged } from "../../utils/pagination.js";
+import { priorityOrderSql, type Priority } from "../../utils/priority.js";
 import { activeAssignmentSql } from "../access/client-access.js";
 import type { ChecklistItem, GenerationCandidate, TaskDetail, TaskListRow, TaskOptions, TaskRecord, TaskStatus } from "./task.types.js";
 import { TASK_VIEWS, type TaskListQuery } from "./task.validation.js";
@@ -29,7 +30,8 @@ export async function listTasks(
   if (q.period) (where.push("t.period = ?"), params.push(q.period));
   if (q.source) (where.push("t.creation_source = ?"), params.push(q.source));
   if (q.client_id) (where.push("t.client_id = ?"), params.push(q.client_id));
-  const from = `FROM tasks t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN users r ON r.id = t.reviewer_id`;
+  if (q.priority) (where.push("t.priority = ?"), params.push(q.priority));
+  const from =`FROM tasks t JOIN clients c ON c.id = t.client_id LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN users r ON r.id = t.reviewer_id`;
   // The view counts ignore the chosen view and status, so the summary tiles always show the whole picture.
   const baseWhereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const counts = await queryOne<TaskViewCounts>(
@@ -40,11 +42,11 @@ export async function listTasks(
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
   const rows = await query<TaskListRow & { client_visible: unknown }>(
-    `SELECT t.id, t.title, t.period, t.status, t.due_date, t.client_visible, t.creation_source AS source,
+    `SELECT t.id, t.title, t.period, t.status, t.priority, t.due_date, t.client_visible, t.creation_source AS source,
             c.id AS client_id, COALESCE(c.trade_name, c.legal_name) AS client_name,
             t.assignee_id, a.email AS assignee_email, r.email AS reviewer_email
        ${from} ${whereSql}
-      ORDER BY ${q.group === "client" ? "COALESCE(c.trade_name, c.legal_name), c.id, " : ""}${TASK_WORK_ORDER}, CASE WHEN t.status = 'approved' THEN t.period END DESC, t.due_date IS NULL, t.due_date, t.id
+      ORDER BY ${q.group === "client" ? "COALESCE(c.trade_name, c.legal_name), c.id, " : ""}${TASK_WORK_ORDER}, ${priorityOrderSql("t.priority")}, CASE WHEN t.status = 'approved' THEN t.period END DESC, t.due_date IS NULL, t.due_date, t.id
       LIMIT ? OFFSET ?`,
     [...params, q.pageSize, offsetOf(q)],
   );
@@ -54,7 +56,7 @@ export async function listTasks(
     total: total?.n ?? 0,
     page: q.page,
     pageSize: q.pageSize,
-    counts: counts ?? { open: 0, overdue: 0, due_week: 0, review: 0, done: 0 },
+    counts: counts ?? { open: 0, overdue: 0, due_week: 0, not_started: 0, priority_today: 0, review: 0, done: 0 },
   };
 }
 
@@ -63,6 +65,9 @@ const VIEW_SQL: Record<TaskView, string> = {
   open: OPEN_SQL,
   overdue: `${OPEN_SQL} AND t.due_date < CURDATE()`,
   due_week: `${OPEN_SQL} AND t.due_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)`,
+  not_started: "t.status = 'todo'",
+  // High or Urgent, still open, and due today or already late: what must move today.
+  priority_today: `${OPEN_SQL} AND t.priority IN ('high', 'urgent') AND t.due_date <= CURDATE()`,
   review: "t.status = 'submitted'",
   done: "t.status = 'approved'",
 };
@@ -93,7 +98,7 @@ export function taskClientSummary(opts: { scopeSql?: string; scopeParams?: Param
 
 const RECORD_SELECT = `
   SELECT t.id, t.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, t.engagement_id, t.template_item_id,
-         t.creation_source, t.period, t.title, t.description, t.checklist, t.status, t.due_date, t.client_visible,
+         t.creation_source, t.period, t.title, t.description, t.checklist, t.status, t.priority, t.due_date, t.client_visible,
          t.submitted_at, t.assignee_id, a.full_name AS assignee_name, t.reviewer_id, r.full_name AS reviewer_name,
          cb.email AS created_by_email
     FROM tasks t
@@ -143,14 +148,15 @@ export interface NewManualTask {
   reviewerId: number;
   dueDate: string;
   clientVisible: boolean;
+  priority?: Priority;
 }
 
 export async function insertManualTask(t: NewManualTask, conn: PoolConnection) {
   const r = await execute(
     `INSERT INTO tasks (client_id, engagement_id, template_item_id, creation_source, period, title, description, checklist,
-                        created_by, assignee_id, reviewer_id, due_date, client_visible)
-     VALUES (?, ?, NULL, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [t.clientId, t.engagementId, t.period, t.title, t.description, JSON.stringify(t.checklist), t.createdBy, t.assigneeId, t.reviewerId, t.dueDate, t.clientVisible],
+                        created_by, assignee_id, reviewer_id, due_date, client_visible, priority)
+     VALUES (?, ?, NULL, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [t.clientId, t.engagementId, t.period, t.title, t.description, JSON.stringify(t.checklist), t.createdBy, t.assigneeId, t.reviewerId, t.dueDate, t.clientVisible, t.priority ?? "medium"],
     conn,
   );
   return r.insertId;
@@ -165,6 +171,7 @@ export interface TaskFieldChanges {
   period?: string;
   due_date?: string;
   client_visible?: boolean;
+  priority?: Priority;
 }
 
 // ── Client-created tasks (Client Portal) ──
