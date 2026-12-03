@@ -1,11 +1,21 @@
 import { withTransaction } from "../../database/connection.js";
 import { AppError } from "../../utils/app-error.js";
 import type { AuthUser } from "../../types/auth.types.js";
+import { requireClientAccess } from "../access/client-access.js";
 import { recordAudit } from "../audit/audit.service.js";
-import { definitionAuditEntry, definitionChangeSummary, reorderAuditEntry } from "./custom-field.audit.js";
+import { definitionAuditEntry, definitionChangeSummary, reorderAuditEntry, valueAuditEntry, valueOperation } from "./custom-field.audit.js";
 import * as repo from "./custom-field.repository.js";
-import { fieldKeyFrom, normalizeSettings, settingsSchema } from "./custom-field.rules.js";
-import { LIMITS, type CustomFieldDefinition, type EntityType } from "./custom-field.types.js";
+import { buildValueSchema, fieldKeyFrom, normalizeSettings, presentValue, rawToColumns, rowToRaw, settingsSchema } from "./custom-field.rules.js";
+import {
+  LIMITS,
+  type CustomFieldDefinition,
+  type CustomFieldValue,
+  type EntityType,
+  type RawValue,
+  type StaffOption,
+  type ValueOperation,
+  type ValueRow,
+} from "./custom-field.types.js";
 import type { DefinitionCreateInput, DefinitionPatchInput } from "./custom-field.validation.js";
 
 const TOO_MANY_FIELDS = `You can have up to ${LIMITS.activeFields} active custom fields`;
@@ -199,4 +209,126 @@ export async function reorderDefinitions(actor: AuthUser, entity: EntityType, id
     await recordAudit(actor, reorderAuditEntry(ids.map((i) => labels.get(i)!)), conn);
     return repo.listDefinitions(entity, false, conn);
   });
+}
+
+/* ---------- client values ---------- */
+
+export interface ClientCustomFields {
+  fields: { definition: CustomFieldDefinition; value: CustomFieldValue }[];
+  archived: { definition: CustomFieldDefinition; value: CustomFieldValue }[];
+  missing_required: number;
+}
+
+type Db = Parameters<typeof repo.listValueRows>[1];
+
+const CHECK_FIELDS = "Please check the highlighted fields";
+const NOT_WRITABLE = "This field is archived or doesn't exist";
+const REQUIRED = "This field is required";
+
+/** Checkbox fields are never required (an absent row means "No"); archived fields never count. */
+const countsAsRequired = (d: CustomFieldDefinition) => d.required && !d.archived && d.type !== "checkbox";
+
+/** A value's stored raw form; for a checkbox an absent row means false (R4). */
+function storedRaw(def: CustomFieldDefinition, row: ValueRow | undefined): RawValue {
+  const raw = row ? rowToRaw(def.type, row) : null;
+  return def.type === "checkbox" && raw === null ? false : raw;
+}
+
+async function readClientValues(clientId: number, db?: Db): Promise<ClientCustomFields> {
+  const [defs, rows, staff] = await Promise.all([
+    repo.listDefinitions("client", true, db),
+    repo.listValueRows(clientId, db),
+    repo.listStaff(db),
+  ]);
+  const byField = new Map(rows.map((r) => [r.field_id, r]));
+  const staffMap = new Map(staff.map((s) => [s.id, s]));
+  const entry = (d: CustomFieldDefinition) => ({ definition: d, value: presentValue(d, byField.get(d.id) ?? null, staffMap) });
+  return {
+    fields: defs.filter((d) => !d.archived).map(entry),
+    archived: defs.filter((d) => d.archived && byField.has(d.id)).map(entry),
+    missing_required: defs.filter((d) => countsAsRequired(d) && storedRaw(d, byField.get(d.id)) === null).length,
+  };
+}
+
+export async function getClientValues(actor: AuthUser, clientId: number): Promise<ClientCustomFields> {
+  await requireClientAccess(actor, clientId);
+  if (!(await repo.clientExists(clientId))) throw AppError.notFound("Client");
+  return readClientValues(clientId);
+}
+
+interface PlannedChange {
+  def: CustomFieldDefinition;
+  after: RawValue;
+  op: ValueOperation;
+}
+
+/**
+ * Saves a partial map of field id to raw value. Every rule is checked before anything is written. Values never reach
+ * an error message, an audit entry or a log: errors name the field id and the rule, audit rows name the field.
+ */
+export async function saveClientValues(actor: AuthUser, clientId: number, values: Record<string, unknown>): Promise<ClientCustomFields> {
+  await requireClientAccess(actor, clientId);
+  return withTransaction(async (conn) => {
+    // First statement: serialises concurrent saves on this client so the required check below is atomic.
+    if (!(await repo.lockClient(clientId, conn))) throw AppError.notFound("Client");
+
+    const [active, rows, staff] = await Promise.all([
+      repo.listDefinitions("client", false, conn),
+      repo.listValueRows(clientId, conn),
+      repo.listStaff(conn),
+    ]);
+    const defs = new Map(active.map((d) => [d.id, d]));
+    const stored = new Map(rows.map((r) => [r.field_id, r]));
+    const activeStaffIds = new Set(staff.filter((s) => s.active).map((s) => s.id));
+
+    const fieldErrors: Record<string, string[]> = {};
+    const after = new Map<number, RawValue>();
+    const changes: PlannedChange[] = [];
+    for (const [key, sent] of Object.entries(values)) {
+      const def = /^\d+$/.test(key) ? defs.get(Number(key)) : undefined;
+      if (!def) {
+        fieldErrors[key] = [NOT_WRITABLE];
+        continue;
+      }
+      const row = stored.get(def.id);
+      const before = storedRaw(def, row);
+      // Re-sending the stored value is a no-op, even when today's rules would reject it (archived option, inactive staff).
+      if (row && sent === before) {
+        after.set(def.id, before);
+        continue;
+      }
+      const parsed = buildValueSchema(def, { activeStaffIds }).safeParse(sent);
+      if (!parsed.success) {
+        fieldErrors[key] = [parsed.error.issues[0]?.message ?? "Invalid value"];
+        continue;
+      }
+      const next = parsed.data;
+      after.set(def.id, next);
+      // A checkbox with no row is already "No": clearing it changes nothing (R4).
+      if (def.type === "checkbox" && !row && next === null) continue;
+      const op = valueOperation(before, next);
+      // With no stored row any change creates one (a checkbox going from the implicit "No" to true included).
+      if (op) changes.push({ def, after: next, op: row ? op : "created" });
+    }
+    if (Object.keys(fieldErrors).length) throw new AppError("VALIDATION_ERROR", CHECK_FIELDS, { fieldErrors });
+
+    for (const def of active) {
+      if (!countsAsRequired(def)) continue;
+      const value = after.has(def.id) ? after.get(def.id)! : storedRaw(def, stored.get(def.id));
+      if (value === null) fieldErrors[String(def.id)] = [REQUIRED];
+    }
+    if (Object.keys(fieldErrors).length) throw new AppError("VALIDATION_ERROR", CHECK_FIELDS, { fieldErrors });
+
+    for (const c of changes) {
+      if (c.after === null) await repo.deleteValue(clientId, c.def.id, conn);
+      else await repo.upsertValue(clientId, c.def.id, rawToColumns(c.def.type, c.after), actor.id, conn);
+      await recordAudit(actor, valueAuditEntry(clientId, { id: c.def.id, label: c.def.label }, c.op), conn);
+    }
+    return readClientValues(clientId, conn);
+  });
+}
+
+/** Active staff for the staff-field picker, by name. No emails. */
+export async function listStaffOptions(): Promise<Omit<StaffOption, "active">[]> {
+  return (await repo.listStaff()).filter((s) => s.active).map(({ id, full_name, role }) => ({ id, full_name, role }));
 }

@@ -80,3 +80,15 @@ export const definitionListQuerySchema = z.object({
     .transform((v) => v === "true"),
 });
 export type DefinitionListQuery = z.infer<typeof definitionListQuerySchema>;
+
+/**
+ * PUT body for a client's values: a partial map of field id to raw value. Per-field rules run in the service once the
+ * definitions are loaded. Messages never repeat a key's value.
+ */
+export const valuesBodySchema = z.object({
+  values: z
+    .record(z.string().regex(/^\d+$/, "Field ids must be numbers"), z.unknown())
+    .refine((v) => Object.keys(v).length >= 1, "Send at least one field")
+    .refine((v) => Object.keys(v).length <= LIMITS.activeFields, `Send at most ${LIMITS.activeFields} fields`),
+});
+export type ValuesBody = z.infer<typeof valuesBodySchema>;

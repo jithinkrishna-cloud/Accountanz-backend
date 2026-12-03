@@ -1,6 +1,16 @@
 import type { PoolConnection } from "mysql2/promise";
 import { execute, pool, query, queryOne } from "../../database/connection.js";
-import type { CustomFieldDefinition, EntityType, FieldOption, FieldSettings, FieldType } from "./custom-field.types.js";
+import { ACCOUNTANT_ROLES, ADMIN_ROLES } from "../../types/auth.types.js";
+import type {
+  CustomFieldDefinition,
+  EntityType,
+  FieldOption,
+  FieldSettings,
+  FieldType,
+  StaffOption,
+  ValueColumns,
+  ValueRow,
+} from "./custom-field.types.js";
 
 type Db = PoolConnection | typeof pool;
 
@@ -213,4 +223,72 @@ export async function setPositions(ids: number[], db: Db = pool): Promise<void> 
   for (let i = 0; i < ids.length; i++) {
     await execute("UPDATE custom_field_definitions SET position = ? WHERE id = ?", [i + 1, ids[i]], db);
   }
+}
+
+/* ---------- client values ---------- */
+
+export async function clientExists(clientId: number, db: Db = pool): Promise<boolean> {
+  return (await queryOne<{ id: number }>("SELECT id FROM clients WHERE id = ?", [clientId], db)) !== null;
+}
+
+/**
+ * Locks the client row. Run it first in a values transaction: it serialises concurrent saves on one client, so the
+ * required-field check sees every committed change. False when the client doesn't exist.
+ */
+export async function lockClient(clientId: number, db: Db): Promise<boolean> {
+  return (await queryOne<{ id: number }>("SELECT id FROM clients WHERE id = ? FOR UPDATE", [clientId], db)) !== null;
+}
+
+interface RawValueRow extends Omit<ValueRow, "field_id"> {
+  field_id: number | string;
+}
+
+export async function listValueRows(clientId: number, db: Db = pool): Promise<ValueRow[]> {
+  const rows = await query<RawValueRow>(
+    `SELECT v.field_id, v.value_text, v.value_number, v.value_date, v.value_bool, v.value_option_id, v.value_user_id,
+            v.updated_at, u.full_name AS updated_by_name
+       FROM client_custom_field_values v
+       LEFT JOIN users u ON u.id = v.updated_by
+      WHERE v.client_id = ?`,
+    [clientId],
+    db,
+  );
+  return rows.map((r) => ({
+    ...r,
+    field_id: Number(r.field_id),
+    value_number: r.value_number === null ? null : Number(r.value_number),
+    value_bool: r.value_bool === null ? null : Number(r.value_bool),
+    value_option_id: r.value_option_id === null ? null : Number(r.value_option_id),
+    value_user_id: r.value_user_id === null ? null : Number(r.value_user_id),
+  }));
+}
+
+export async function upsertValue(clientId: number, fieldId: number, cols: ValueColumns, actorId: number | null, db: Db): Promise<void> {
+  await execute(
+    `INSERT INTO client_custom_field_values
+       (client_id, field_id, value_text, value_number, value_date, value_bool, value_option_id, value_user_id, updated_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       value_text = VALUES(value_text), value_number = VALUES(value_number), value_date = VALUES(value_date),
+       value_bool = VALUES(value_bool), value_option_id = VALUES(value_option_id), value_user_id = VALUES(value_user_id),
+       updated_by = VALUES(updated_by), updated_at = CURRENT_TIMESTAMP`,
+    [clientId, fieldId, cols.value_text, cols.value_number, cols.value_date, cols.value_bool, cols.value_option_id, cols.value_user_id, actorId],
+    db,
+  );
+}
+
+export async function deleteValue(clientId: number, fieldId: number, db: Db): Promise<void> {
+  await execute("DELETE FROM client_custom_field_values WHERE client_id = ? AND field_id = ?", [clientId, fieldId], db);
+}
+
+const STAFF_ROLES: readonly string[] = [...ADMIN_ROLES, ...ACCOUNTANT_ROLES];
+
+/** Every admin or accountant-role user, active or not (inactive ones still label historical values). */
+export async function listStaff(db: Db = pool): Promise<StaffOption[]> {
+  const rows = await query<{ id: number; full_name: string; role: string; active: number }>(
+    "SELECT id, full_name, portal_role AS role, (status = 'active') AS active FROM users WHERE portal_role IN (?) ORDER BY full_name, id",
+    [STAFF_ROLES as unknown as string],
+    db,
+  );
+  return rows.map((r) => ({ id: Number(r.id), full_name: r.full_name, role: r.role, active: Boolean(Number(r.active)) }));
 }
