@@ -163,6 +163,14 @@ describe("save rules", () => {
     expect(m.recordAudit).not.toHaveBeenCalled();
   });
 
+  it("a non-canonical key for an existing field (\"01\") is rejected in the service too, writing nothing", async () => {
+    const e = await failure(save({ "1": "a", "01": "b" }));
+    expect(e.status).toBe(400);
+    expect(e.details?.fieldErrors).toEqual({ "01": ["This field is archived or doesn't exist"] });
+    expect(m.upsertValue).not.toHaveBeenCalled();
+    expect(m.recordAudit).not.toHaveBeenCalled();
+  });
+
   it("rule 2: an option of another field, an archived option or an inactive staff member is rejected", async () => {
     const e = await failure(save({ "4": 91, "9": 41, "6": 102, "2": 1.5 }));
     expect(e.status).toBe(400);
@@ -359,6 +367,12 @@ describe("valuesBodySchema", () => {
     expect(valuesBodySchema.safeParse({ values: { abc: 1 } }).success).toBe(false);
     expect(valuesBodySchema.safeParse({ values: Object.fromEntries(Array.from({ length: 51 }, (_, i) => [String(i + 1), 1])) }).success).toBe(false);
     expect(valuesBodySchema.safeParse({ values: Object.fromEntries(Array.from({ length: 50 }, (_, i) => [String(i + 1), 1])) }).success).toBe(true);
+  });
+
+  it("rejects non-canonical ids (leading zeros, zero) so one field can't be sent twice", () => {
+    expect(valuesBodySchema.safeParse({ values: { "1": "a", "01": "b" } }).success).toBe(false);
+    expect(valuesBodySchema.safeParse({ values: { "0": "a" } }).success).toBe(false);
+    expect(valuesBodySchema.safeParse({ values: { "10": "a" } }).success).toBe(true);
   });
 
   it("never echoes a value in its messages", () => {

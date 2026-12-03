@@ -285,7 +285,8 @@ export async function saveClientValues(actor: AuthUser, clientId: number, values
     const after = new Map<number, RawValue>();
     const changes: PlannedChange[] = [];
     for (const [key, sent] of Object.entries(values)) {
-      const def = /^\d+$/.test(key) ? defs.get(Number(key)) : undefined;
+      // Canonical ids only: "01" must not reach field 1 a second time in the same request.
+      const def = /^[1-9]\d*$/.test(key) ? defs.get(Number(key)) : undefined;
       if (!def) {
         fieldErrors[key] = [NOT_WRITABLE];
         continue;

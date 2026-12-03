@@ -87,7 +87,7 @@ export type DefinitionListQuery = z.infer<typeof definitionListQuerySchema>;
  */
 export const valuesBodySchema = z.object({
   values: z
-    .record(z.string().regex(/^\d+$/, "Field ids must be numbers"), z.unknown())
+    .record(z.string().regex(/^[1-9]\d*$/, "Field ids must be whole numbers without leading zeros"), z.unknown())
     .refine((v) => Object.keys(v).length >= 1, "Send at least one field")
     .refine((v) => Object.keys(v).length <= LIMITS.activeFields, `Send at most ${LIMITS.activeFields} fields`),
 });

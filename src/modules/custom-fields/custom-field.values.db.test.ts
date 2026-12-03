@@ -21,6 +21,11 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("client custom field values (r
   let Y: number; // number
   let R1: number; // required text
   let R2: number; // required text
+  let D: number; // date
+  let DD: number; // dropdown
+  let DDOption: number; // DD's option "Gold Tier Secret"
+  let CB: number; // checkbox
+  let ST: number; // staff
 
   async function insertUser(role: PortalRole, name: string): Promise<AuthUser> {
     const email = `${tag.toLowerCase()}.${name.toLowerCase().replace(/\W/g, "")}@example.test`;
@@ -74,6 +79,12 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("client custom field values (r
     Y = await insertField("Y", "number", false, { decimals: 2, min: null, max: null });
     R1 = await insertField("R1", "text", true, { max_length: 255 });
     R2 = await insertField("R2", "text", true, { max_length: 255 });
+    D = await insertField("D", "date", false, {});
+    DD = await insertField("DD", "dropdown", false, {});
+    const [opt] = await pool.query<any>("INSERT INTO custom_field_options (field_id, label, position) VALUES (?, 'Gold Tier Secret', 1)", [DD]);
+    DDOption = opt.insertId;
+    CB = await insertField("CB", "checkbox", false, {});
+    ST = await insertField("Partner", "staff", false, {});
   }, 60_000);
 
   afterAll(async () => {
@@ -92,6 +103,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("client custom field values (r
       }
       if (fIds.length) {
         await pool.query("DELETE FROM client_custom_field_values WHERE field_id IN (?)", [fIds]);
+        await pool.query("DELETE FROM custom_field_options WHERE field_id IN (?)", [fIds]);
         await pool.query("DELETE FROM custom_field_definitions WHERE id IN (?)", [fIds]);
       }
       if (cIds.length) await pool.query("DELETE FROM clients WHERE id IN (?)", [cIds]);
@@ -175,6 +187,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("client custom field values (r
       const before = (await auditRows(A)).length;
       const holder = await pool.getConnection();
       let settled = false;
+      let committed = false;
       let pending: Promise<unknown> | undefined;
       try {
         await holder.beginTransaction();
@@ -186,9 +199,12 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("client custom field values (r
         await new Promise((r) => setTimeout(r, 400));
         expect(settled).toBe(false); // waiting on the lock
         await holder.commit();
+        committed = true;
       } finally {
-        if (!settled) await holder.rollback().catch(() => {});
+        // Never hand an open transaction (lock + uncommitted DELETE) back to the pool, even when an assertion failed.
+        if (!committed) await holder.rollback().catch(() => {});
         holder.release();
+        await pending?.catch(() => {}); // let the blocked save finish before later tests or afterAll run
       }
       const e: any = await pending!.catch((err) => err);
       expect(e).toMatchObject({ status: 400, details: { fieldErrors: { [R1]: ["This field is required"] } } });
@@ -230,6 +246,53 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("client custom field values (r
         await pool.query("UPDATE custom_field_definitions SET archived_at = NULL WHERE id = ?", [Y]);
       }
       expect(await auditRows(A)).toHaveLength(before);
+    });
+
+    it("all six types persist through the real tables, and their audit rows contain no values", async () => {
+      const before = (await auditRows(B)).length;
+      await service.saveClientValues(admin, B, {
+        [R1]: "r1",
+        [R2]: "r2",
+        [X]: "PAN ABCDE1234F",
+        [Y]: 987654.25,
+        [D]: "2027-03-31",
+        [DD]: DDOption,
+        [CB]: true,
+        [ST]: staff.id,
+      });
+      const [stored] = await pool.query<any[]>(
+        "SELECT field_id, value_text, value_number, value_date, value_bool, value_option_id, value_user_id, updated_by FROM client_custom_field_values WHERE client_id = ?",
+        [B],
+      );
+      const by = new Map(stored.map((r) => [Number(r.field_id), r]));
+      expect(by.get(X).value_text).toBe("PAN ABCDE1234F");
+      expect(Number(by.get(Y).value_number)).toBe(987654.25);
+      expect(by.get(D).value_date).toBe("2027-03-31");
+      expect(Number(by.get(DD).value_option_id)).toBe(DDOption);
+      expect(Number(by.get(CB).value_bool)).toBe(1);
+      expect(Number(by.get(ST).value_user_id)).toBe(staff.id);
+      expect(Number(by.get(ST).updated_by)).toBe(admin.id);
+
+      // Checkbox false over true: updated, row kept with value_bool 0.
+      const out = await service.saveClientValues(admin2, B, { [CB]: false });
+      const [[cb]] = await pool.query<any[]>("SELECT value_bool FROM client_custom_field_values WHERE client_id = ? AND field_id = ?", [B, CB]);
+      expect(Number(cb.value_bool)).toBe(0);
+      expect(out.fields.find((f) => f.definition.id === CB)?.value).toMatchObject({ value: false, display: "No" });
+      expect(out.fields.find((f) => f.definition.id === ST)?.value).toMatchObject({ value: staff.id, display: staff.fullName });
+      expect(out.fields.find((f) => f.definition.id === DD)?.value).toMatchObject({ value: DDOption, display: "Gold Tier Secret" });
+      // false over stored false: no-op.
+      await service.saveClientValues(admin2, B, { [CB]: false });
+
+      const added = (await auditRows(B)).slice(before);
+      expect(added).toHaveLength(9); // 8 created + 1 checkbox updated
+      const ops = added.map((r) => /operation=(\w+)$/.exec(r.details)![1]);
+      expect(ops.filter((o) => o === "created")).toHaveLength(8);
+      expect(added.find((r) => r.details.startsWith(`field_id=${CB};`) && r.details.endsWith("updated"))).toBeTruthy();
+      const secrets = ["ABCDE1234F", "987654", "987,654", "2027-03-31", "31-03-2027", "Gold Tier Secret", staff.fullName, "true", "false"];
+      for (const r of added) {
+        expect(r.details).toMatch(/^field_id=\d+; field=".+"; operation=(created|updated|cleared)$/);
+        for (const s of secrets) expect(JSON.stringify(r)).not.toContain(s);
+      }
     });
 
     it("listStaffOptions returns active staff only, ordered by name, without emails", async () => {
