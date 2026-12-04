@@ -25,6 +25,9 @@ export const updateStaffSchema = z
     status: z.enum(["active", "disabled"]),
     hourly_rate: z.coerce.number().min(0).max(100000).nullable(),
     expertise: z.array(z.string().trim().min(1).max(60)).max(20),
+    experience_years: z.coerce.number().int("Whole years").min(0).max(60).nullable(),
+    /** Who takes over clients and open work when this person is disabled or rejected. */
+    handover_to: z.coerce.number().int().positive().optional(),
     verification_status: z.enum(VERIFICATION_STATUSES),
     bank_account_name: optionalText(150),
     bank_account_number: z

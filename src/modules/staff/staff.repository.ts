@@ -33,10 +33,13 @@ export async function deleteUser(userId: number, db: PoolConnection) {
 
 const SELECT = `
   SELECT u.id AS user_id, u.email, u.full_name, u.phone, u.portal_role, u.status,
-         sp.staff_type, sp.hourly_rate, sp.expertise, sp.verification_status,
+         sp.staff_type, sp.hourly_rate, sp.expertise, sp.experience_years, sp.verification_status,
          sp.bank_account_name, sp.bank_account_number, sp.bank_ifsc,
          (SELECT COUNT(DISTINCT a.client_id) FROM assignments a
-           WHERE a.user_id = u.id AND ${activeAssignmentSql("a")}) AS active_clients
+           WHERE a.user_id = u.id AND ${activeAssignmentSql("a")}) AS active_clients,
+         (SELECT DATE_FORMAT(l.end_date, '%Y-%m-%d') FROM staff_leaves l
+           WHERE l.user_id = u.id AND l.cancelled_at IS NULL AND CURDATE() BETWEEN l.start_date AND l.end_date LIMIT 1) AS on_leave_until,
+         (SELECT COUNT(*) FROM staff_qualifications q WHERE q.user_id = u.id AND q.status = 'pending') AS pending_qualifications
     FROM users u JOIN staff_profiles sp ON sp.user_id = u.id`;
 
 export async function listStaff(q: StaffListQuery): Promise<Paged<StaffRow>> {
@@ -63,7 +66,7 @@ export async function insertStaffProfile(userId: number, staffType: StaffType, d
 }
 
 const USER_FIELDS = ["full_name", "phone", "portal_role", "status"] as const;
-const PROFILE_FIELDS = ["hourly_rate", "expertise", "verification_status", "bank_account_name", "bank_account_number", "bank_ifsc"] as const;
+const PROFILE_FIELDS = ["hourly_rate", "expertise", "experience_years", "verification_status", "bank_account_name", "bank_account_number", "bank_ifsc"] as const;
 
 export async function updateStaff(userId: number, input: UpdateStaffInput, db: Db) {
   const userKeys = USER_FIELDS.filter((k) => k in input);

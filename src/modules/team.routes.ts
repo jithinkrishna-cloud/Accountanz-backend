@@ -13,6 +13,7 @@ import { staffTaskRoutes } from "./tasks/task.routes.js";
 import { teamTimesheetRoutes } from "./timesheets/timesheet.routes.js";
 import { workflowTeamRoutes } from "./workflows/workflow.routes.js";
 import { workspaceRoutes } from "./workspace/workspace.routes.js";
+import { staffSelfRoutes } from "./staff/staff.people.routes.js";
 
 /**
  * Accountant Workspace API: everything under /api/team requires a bookkeeper, finance manager or CFO.
@@ -22,6 +23,7 @@ import { workspaceRoutes } from "./workspace/workspace.routes.js";
 export const teamRoutes = Router();
 
 teamRoutes.use(authenticate, authorize(...ACCOUNTANT_ROLES));
+teamRoutes.use("/me", staffSelfRoutes);
 teamRoutes.use("/tasks", staffTaskRoutes);
 teamRoutes.use("/timesheet", teamTimesheetRoutes);
 teamRoutes.use("/reviews", staffReviewRoutes);

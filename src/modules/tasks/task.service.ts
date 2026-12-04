@@ -8,6 +8,7 @@ import { recordAudit } from "../audit/audit.service.js";
 import { notifyTaskAssigned, notifyTaskSubmitted } from "../notifications/notification.service.js";
 import { assertCanLogTime } from "../timesheets/timesheet.guard.js";
 import { emitTaskStatus, emitWorkflowEvent } from "../workflows/workflow.events.js";
+import { isCovering } from "../staff/staff.cover.js";
 import * as repo from "./task.repository.js";
 import { OPEN_STATUSES, type ChecklistItem, type GenerationCandidate, type GenerationResult, type TaskDetail, type TaskOptions, type TaskRecord } from "./task.types.js";
 import type { CreateTaskInput, TaskListQuery, UpdateTaskInput, WorkLogInput } from "./task.validation.js";
@@ -35,6 +36,8 @@ async function assertCanCreate(actor: AuthUser, clientId: number) {
 /** Reviewing needs a reviewer-type assignment on the client (or admin), and never your own work. */
 export async function canReviewTask(actor: AuthUser, task: Pick<TaskRecord, "client_id" | "assignee_id">) {
   if (task.assignee_id === actor.id) return false;
+  // Whoever covered the work during leave did it, so they don't review it either.
+  if (await isCovering(actor.id, task.assignee_id)) return false;
   if (isAdmin(actor)) return true;
   const roles = await activeTeamRoles(actor.id, task.client_id);
   return roles.some((r) => (REVIEWER_TEAM_ROLES as readonly string[]).includes(r));
@@ -44,6 +47,10 @@ async function assertCanView(actor: AuthUser, task: TaskRecord) {
   if (isAdmin(actor) || task.assignee_id === actor.id || task.reviewer_id === actor.id) return;
   if ((await activeTeamRoles(actor.id, task.client_id)).length === 0) throw AppError.notFound("Task");
 }
+
+/** The assignee, or whoever is covering for them while they are on leave (the task stays the assignee's). */
+const canWorkOn = async (actor: AuthUser, task: Pick<TaskRecord, "assignee_id">) =>
+  task.assignee_id === actor.id || (await isCovering(actor.id, task.assignee_id));
 
 const fieldError = (field: string, message: string) => new AppError("VALIDATION_ERROR", "Please check the highlighted fields", { fieldErrors: { [field]: [message] } });
 
@@ -101,7 +108,7 @@ export async function getTaskDetail(actor: AuthUser, id: number): Promise<TaskDe
     canManageTasks(actor, task.client_id),
     canReviewTask(actor, task),
   ]);
-  const isAssignee = task.assignee_id === actor.id;
+  const isAssignee = await canWorkOn(actor, task);
   const open = OPEN_STATUSES.includes(task.status);
   return {
     ...task,
@@ -334,7 +341,7 @@ export async function updateChecklist(actor: AuthUser, id: number, done: boolean
   await withTransaction(async (conn) => {
     const task = await repo.lockTask(id, conn);
     if (!task) throw AppError.notFound("Task");
-    if (task.assignee_id !== actor.id) throw AppError.forbidden("Only the assignee can work on this task");
+    if (!(await canWorkOn(actor, task))) throw AppError.forbidden("Only the assignee can work on this task");
     if (!OPEN_STATUSES.includes(task.status)) throw AppError.conflict(`This task is ${task.status.replace("_", " ")} and can't be changed`);
     if (done.length !== task.checklist.length) throw AppError.conflict("The checklist changed. Reload the task and try again.");
     const checklist = task.checklist.map((c, i) => ({ ...c, done: done[i]! }));
@@ -349,7 +356,7 @@ export async function startTask(actor: AuthUser, id: number) {
   await withTransaction(async (conn) => {
     const task = await repo.lockTask(id, conn);
     if (!task) throw AppError.notFound("Task");
-    if (task.assignee_id !== actor.id) throw AppError.forbidden("Only the assignee can start this task");
+    if (!(await canWorkOn(actor, task))) throw AppError.forbidden("Only the assignee can start this task");
     if (task.status === "in_progress") return;
     if (task.status !== "todo" && task.status !== "returned") throw AppError.conflict(`This task is ${task.status.replace("_", " ")} and can't be moved back to in progress`);
     await repo.setChecklistAndStatus(id, task.checklist, "in_progress", conn);
@@ -363,7 +370,7 @@ export async function startTask(actor: AuthUser, id: number) {
 export async function logWork(actor: AuthUser, id: number, input: WorkLogInput) {
   const task = await repo.findTask(id);
   if (!task) throw AppError.notFound("Task");
-  if (task.assignee_id !== actor.id && task.reviewer_id !== actor.id) throw AppError.forbidden("Only the assignee or reviewer can log time on this task");
+  if (task.reviewer_id !== actor.id && !(await canWorkOn(actor, task))) throw AppError.forbidden("Only the assignee or reviewer can log time on this task");
   await withTransaction(async (conn) => {
     await assertCanLogTime(actor.id, input.logged_on, input.minutes, null, conn);
     await repo.insertWorkLog(id, actor.id, input.minutes, input.note, input.logged_on, conn);
@@ -377,7 +384,7 @@ export async function submitTask(actor: AuthUser, id: number) {
   await withTransaction(async (conn) => {
     const task = await repo.lockTask(id, conn);
     if (!task) throw AppError.notFound("Task");
-    if (task.assignee_id !== actor.id) throw AppError.forbidden("Only the assignee can submit this task");
+    if (!(await canWorkOn(actor, task))) throw AppError.forbidden("Only the assignee can submit this task");
     if (!OPEN_STATUSES.includes(task.status)) throw AppError.conflict(`This task is ${task.status.replace("_", " ")} and can't be submitted`);
     const open = task.checklist.filter((c) => !c.done).length;
     if (open > 0) throw new AppError("VALIDATION_ERROR", `Tick every checklist point before submitting (${open} left)`);

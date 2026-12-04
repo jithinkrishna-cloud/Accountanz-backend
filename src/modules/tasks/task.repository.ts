@@ -1,3 +1,4 @@
+import { coveringSql } from "../staff/staff.cover.js";
 import type { PoolConnection } from "mysql2/promise";
 import { execute, pool, query, queryOne, type Param } from "../../database/connection.js";
 import { offsetOf, type Paged } from "../../utils/pagination.js";
@@ -10,6 +11,10 @@ type Db = PoolConnection | typeof pool;
 
 // ───────────────────────────── Lists ─────────────────────────────
 
+/** My tasks, plus open tasks of anyone I am covering for today (leave cover; the tasks stay theirs). */
+const MINE_OR_COVERED = `(t.assignee_id = ? OR (t.status IN ('todo', 'in_progress', 'returned') AND EXISTS (
+  SELECT 1 FROM staff_leaves l WHERE l.cover_user_id = ? AND l.user_id = t.assignee_id AND ${coveringSql("l")})))`;
+
 /**
  * Task list with optional scoping. `scopeSql` restricts clients (access rule); `assigneeId` limits to one person.
  */
@@ -20,7 +25,7 @@ export async function listTasks(
   const where: string[] = [];
   const params: Param[] = [];
   if (opts.scopeSql) (where.push(opts.scopeSql), params.push(...(opts.scopeParams ?? [])));
-  if (opts.assigneeId) (where.push("t.assignee_id = ?"), params.push(opts.assigneeId));
+  if (opts.assigneeId) (where.push(MINE_OR_COVERED), params.push(opts.assigneeId, opts.assigneeId));
   if (q.q) {
     const like = `%${q.q}%`;
     where.push("(t.title LIKE ? OR c.legal_name LIKE ? OR c.trade_name LIKE ? OR a.email LIKE ?)");
@@ -82,7 +87,7 @@ export function taskClientSummary(opts: { scopeSql?: string; scopeParams?: Param
   const where: string[] = [];
   const params: Param[] = [];
   if (opts.scopeSql) (where.push(opts.scopeSql), params.push(...(opts.scopeParams ?? [])));
-  if (opts.assigneeId) (where.push("t.assignee_id = ?"), params.push(opts.assigneeId));
+  if (opts.assigneeId) (where.push(MINE_OR_COVERED), params.push(opts.assigneeId, opts.assigneeId));
   return query<{ client_id: number; client_name: string; total: number; open: number; overdue: number }>(
     `SELECT c.id AS client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, COUNT(*) AS total,
             CAST(SUM(t.status IN ('todo', 'in_progress', 'returned')) AS UNSIGNED) AS open,

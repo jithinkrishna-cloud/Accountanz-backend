@@ -22,11 +22,16 @@ export interface StaffRow {
   staff_type: StaffType;
   hourly_rate: number | null;
   expertise: string[] | null;
+  experience_years: number | null;
   verification_status: (typeof VERIFICATION_STATUSES)[number];
   bank_account_name: string | null;
   bank_account_number: string | null;
   bank_ifsc: string | null;
   active_clients: number;
+  /** Last day of leave when they are on leave today. */
+  on_leave_until: string | null;
+  /** Qualifications waiting for an admin to verify. */
+  pending_qualifications: number;
 }
 
 /** API shape: the account number is never returned in full. */

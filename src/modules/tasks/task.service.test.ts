@@ -19,6 +19,8 @@ const m = vi.hoisted(() => ({
 
 vi.mock("../../database/connection.js", () => ({ withTransaction: (fn: (c: unknown) => unknown) => fn({}) }));
 vi.mock("../audit/audit.service.js", () => ({ recordAudit: m.recordAudit }));
+// Nobody is on leave in these tests.
+vi.mock("../staff/staff.cover.js", () => ({ isCovering: async () => false, coveringSql: () => "FALSE" }));
 vi.mock("../notifications/notification.service.js", () => ({ notifyTaskAssigned: m.notifyTaskAssigned, notifyTaskSubmitted: vi.fn() }));
 vi.mock("../closing/closing.repository.js", () => ({ isPeriodClosed: m.isPeriodClosed, closedClientIds: vi.fn() }));
 vi.mock("../access/client-access.js", () => ({

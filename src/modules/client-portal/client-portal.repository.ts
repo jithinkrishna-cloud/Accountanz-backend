@@ -2,6 +2,7 @@
  * Client portal queries. Every query takes the client id from the resolved ClientContext, never
  * from the request, so a client user can only ever read their own company's rows.
  */
+import { coveringSql } from "../staff/staff.cover.js";
 import type { PoolConnection } from "mysql2/promise";
 import { crNumberSql } from "../../utils/cr.js";
 import { execute, pool, query, queryOne } from "../../database/connection.js";
@@ -92,8 +93,26 @@ export const branches = (clientId: number) =>
   query<{ id: number; name: string; gstin: string | null }>(`SELECT id, name, gstin FROM client_branches WHERE client_id = ? ORDER BY name`, [clientId]);
 
 export const team = (clientId: number) =>
-  query<{ assignment_id: number; user_id: number; full_name: string; email: string; team_role: string }>(
-    `SELECT a.id AS assignment_id, u.id AS user_id, u.full_name, u.email, a.team_role FROM assignments a JOIN users u ON u.id = a.user_id
+  query<{
+    assignment_id: number;
+    user_id: number;
+    full_name: string;
+    email: string;
+    team_role: string;
+    experience_years: number | null;
+    is_verified: number;
+    is_cover: number;
+    covering_for: string | null;
+    on_leave_until: string | null;
+    covered_by: string | null;
+  }>(
+    `SELECT a.id AS assignment_id, u.id AS user_id, u.full_name, u.email, a.team_role,
+            sp.experience_years, (sp.verification_status = 'verified') AS is_verified,
+            (a.cover_leave_id IS NOT NULL) AS is_cover,
+            (SELECT pu.full_name FROM staff_leaves cl JOIN users pu ON pu.id = cl.user_id WHERE cl.id = a.cover_leave_id) AS covering_for,
+            (SELECT DATE_FORMAT(l.end_date, '%Y-%m-%d') FROM staff_leaves l WHERE l.user_id = u.id AND ${coveringSql("l")} LIMIT 1) AS on_leave_until,
+            (SELECT cu.full_name FROM staff_leaves l JOIN users cu ON cu.id = l.cover_user_id WHERE l.user_id = u.id AND ${coveringSql("l")} LIMIT 1) AS covered_by
+       FROM assignments a JOIN users u ON u.id = a.user_id LEFT JOIN staff_profiles sp ON sp.user_id = u.id
       WHERE a.client_id = ? AND ${activeAssignmentSql("a")} AND u.status = 'active'
       ORDER BY FIELD(a.team_role, 'cfo', 'finance_manager', 'reviewer', 'bookkeeper'), u.full_name`,
     [clientId],

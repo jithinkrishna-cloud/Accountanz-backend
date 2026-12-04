@@ -13,6 +13,9 @@ import { removeFromAllGroups } from "../staff-groups/staff-group.service.js";
 import { issueUserToken } from "../auth/auth.service.js";
 import { revokeAllRefreshTokens } from "../auth/auth.repository.js";
 import { findUserByEmail, insertUser } from "../users/user.repository.js";
+import { notifyTaskAssigned } from "../notifications/notification.service.js";
+import { assertCanTakeOver, handOverWork, workHeldBy } from "./staff.handover.js";
+import { cancelOpenLeaveFor, moveCoverDuty } from "./staff.leave.js";
 import * as repo from "./staff.repository.js";
 import { ROLES_BY_STAFF_TYPE, type StaffRow, type StaffType, type StaffView } from "./staff.types.js";
 import type { InviteStaffInput, StaffListQuery, UpdateStaffInput } from "./staff.validation.js";
@@ -110,7 +113,7 @@ export async function deleteStaff(actor: AuthUser, userId: number) {
   });
 }
 
-export async function updateStaff(actor: AuthUser, userId: number, input: UpdateStaffInput) {
+export async function updateStaff(actor: AuthUser, userId: number, { handover_to: handoverTo, ...input }: UpdateStaffInput) {
   const before = await repo.findStaffById(userId);
   if (!before) throw AppError.notFound("Person");
   if (input.portal_role) assertRoleFits(before.staff_type, input.portal_role);
@@ -128,7 +131,35 @@ export async function updateStaff(actor: AuthUser, userId: number, input: Update
   if (Object.keys(changes).length === 0) return { ...toStaffView(before), ended_assignments: 0 };
 
   const rejected = changes.verification_status === "rejected";
+  const leaving = changes.status === "disabled" || rejected;
+  // Nobody leaves with clients or open work and no owner: someone has to take it over.
+  const held = leaving ? await workHeldBy(userId) : { assignments: 0, tasks: 0, reviews: 0 };
+  const hasWork = held.assignments + held.tasks + held.reviews > 0;
+  let receiver: { full_name: string } | null = null;
+  if (hasWork) {
+    if (!handoverTo) {
+      const what = [
+        held.assignments && `${held.assignments} client role(s)`,
+        held.tasks && `${held.tasks} open task(s)`,
+        held.reviews && `${held.reviews} review(s)`,
+      ].filter(Boolean).join(", ");
+      const msg = `Choose who takes over ${before.full_name}'s work (${what})`;
+      throw new AppError("VALIDATION_ERROR", msg, { fieldErrors: { handover_to: [msg] } });
+    }
+    receiver = await assertCanTakeOver(userId, handoverTo, "handover_to");
+  }
+
+  let moved: number[] = [];
   const endedAssignments = await withTransaction(async (conn) => {
+    if (hasWork && handoverTo) {
+      const result = await handOverWork(actor, userId, handoverTo, conn, {
+        reason: `${before.full_name} ${rejected ? "rejected" : "left"}, handed to ${receiver!.full_name}`,
+      });
+      moved = result.tasks;
+    }
+    // Leave that hasn't finished no longer applies to someone who's gone.
+    if (leaving) await cancelOpenLeaveFor(userId, conn, actor);
+    if (leaving && handoverTo) await moveCoverDuty(userId, handoverTo, conn);
     await repo.updateStaff(userId, changes, conn);
     // Disabling or rejecting someone signs them out everywhere straight away.
     if (changes.status === "disabled" || rejected) await revokeAllRefreshTokens(userId, conn);
@@ -139,5 +170,6 @@ export async function updateStaff(actor: AuthUser, userId: number, input: Update
     // A rejected person loses client access too, not just sign-in.
     return rejected ? endAllForUser(actor, userId, "verification rejected", conn) : 0;
   });
+  for (const taskId of moved) void notifyTaskAssigned(taskId, actor);
   return { ...(await getStaff(userId)), ended_assignments: endedAssignments };
 }

@@ -18,6 +18,7 @@ import { clientProposal } from "../onboarding/onboarding.repository.js";
 import { syncCaseWithEngagement } from "../onboarding/onboarding.sync.js";
 import { pendingChangeForClient } from "../package-changes/package-change.repository.js";
 import { findPackageById, listPackages } from "../packages/package.repository.js";
+import { verifiedQualificationsFor } from "../staff/staff.qualifications.js";
 import * as repo from "./client-portal.repository.js";
 import { NOTIFICATION_PREFS, type ClientContext, type NotificationPrefs } from "./client-portal.types.js";
 import { queueOnUpload } from "../ocr/ocr.service.js";
@@ -58,7 +59,17 @@ export async function getBusiness(ctx: ClientContext) {
   return { ...company, branches, tax_details, stakeholders, financial_profile, service_requirements };
 }
 
-export const getTeam = (ctx: ClientContext) => repo.team(ctx.clientId);
+/** The client's team, with each person's verified qualifications and whether they are on leave or covering. */
+export async function getTeam(ctx: ClientContext) {
+  const members = await repo.team(ctx.clientId);
+  const quals = await verifiedQualificationsFor([...new Set(members.map((m) => m.user_id))]);
+  return members.map((m) => ({
+    ...m,
+    is_verified: Boolean(Number(m.is_verified)),
+    is_cover: Boolean(Number(m.is_cover)),
+    qualifications: quals.get(m.user_id) ?? [],
+  }));
+}
 /** The company's files, each with the accountants it is shared with directly. */
 export async function getDocuments(ctx: ClientContext) {
   const [docs, shares] = await Promise.all([repo.listDocuments(ctx.clientId), listDocumentShares(ctx.clientId)]);
