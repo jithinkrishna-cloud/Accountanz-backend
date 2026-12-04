@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { env } from "../../../config/env.js";
 import { AppError } from "../../../utils/app-error.js";
+import { logger } from "../../../utils/logger.js";
 
 const BASE = { test: "https://testpay.easebuzz.in", prod: "https://pay.easebuzz.in" } as const;
 const UDF = ["udf1", "udf2", "udf3", "udf4", "udf5", "udf6", "udf7", "udf8", "udf9", "udf10"] as const;
@@ -53,22 +54,48 @@ export async function initiateLink(input: InitiateInput): Promise<string> {
     hash,
     ...Object.fromEntries(UDF.map((u) => [u, input[u] ?? ""])),
   });
-  let json: { status?: number; data?: string; error_desc?: string };
-  try {
-    const res = await fetch(`${base}/payment/initiateLink`, {
+  const post = () =>
+    fetch(`${base}/payment/initiateLink`, {
       method: "POST",
       body,
       headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      signal: AbortSignal.timeout(15_000),
+      // The gateway can be slow to answer (seen: 18s), so allow well beyond that before giving up.
+      signal: AbortSignal.timeout(30_000),
     });
+  let json: { status?: number; data?: string; error_desc?: string };
+  try {
+    let res: Response;
+    try {
+      res = await post();
+    } catch (err) {
+      // Never connected (DNS or connect failure): Easebuzz didn't get the request, so one retry is safe.
+      if (!neverConnected(err)) throw err;
+      logger.warn({ err: describe(err) }, "Easebuzz initiateLink: no connection, retrying once");
+      res = await post();
+    }
     json = (await res.json()) as typeof json;
-  } catch {
+  } catch (err) {
+    logger.error({ err: describe(err), txnid: input.txnid }, "Easebuzz initiateLink failed");
     throw new AppError("UNAVAILABLE", "Couldn't reach the payment gateway. Please try again in a moment.");
   }
   if (json.status !== 1 || !json.data) {
     throw new AppError("UNAVAILABLE", `The payment gateway refused the request: ${json.error_desc ?? json.data ?? "unknown error"}`);
   }
   return `${base}/pay/${json.data}`;
+}
+
+const CONNECT_FAILURES = new Set(["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT"]);
+
+/** A fetch error raised before the request reached the server (name lookup or connecting). */
+function neverConnected(err: unknown) {
+  const code = (err as { cause?: { code?: string } })?.cause?.code;
+  return !!code && CONNECT_FAILURES.has(code);
+}
+
+/** The useful part of a fetch error for the log (undici hides the reason in `cause`). */
+function describe(err: unknown) {
+  const e = err as { name?: string; message?: string; cause?: { code?: string; message?: string } };
+  return { name: e?.name, message: e?.message, code: e?.cause?.code, cause: e?.cause?.message };
 }
 
 /** True when the hash Easebuzz sent (return URL or webhook) matches the payload. */
