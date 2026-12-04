@@ -1,7 +1,8 @@
 import { query, queryOne } from "../../database/connection.js";
 import { activeAssignmentSql } from "../access/client-access.js";
 import type { Scope } from "../documents/document.repository.js";
-import type { MyClientRow, WorkspaceTask } from "./workspace.types.js";
+import { countedMembershipSql } from "../projects/project-access.js";
+import type { MyClientRow, PlateRow, WorkspaceTask } from "./workspace.types.js";
 
 /**
  * Read-only aggregations for the accountant workspace. Every query is restricted by the caller's client scope
@@ -105,3 +106,39 @@ export const clientContacts = (clientId: number) =>
       WHERE cu.client_id = ? AND u.status = 'active' ORDER BY cu.role = 'owner' DESC, u.full_name`,
     [clientId],
   );
+
+/** Where a due date stands today (database date): overdue, today, upcoming or none. */
+const dueState = (col: string, open: string) =>
+  `CASE WHEN ${col} IS NULL THEN 'none' WHEN ${open} AND ${col} < CURDATE() THEN 'overdue' WHEN ${col} = CURDATE() THEN 'today' ELSE 'upcoming' END`;
+
+/**
+ * Everything assigned to one person, read straight from both systems (nothing is copied): accounting tasks they
+ * do or must review (on clients they can still work on), and open Workspace items assigned to them in spaces they
+ * still belong to. Read-only; each row carries what's needed to open the original record.
+ */
+export async function myPlate(userId: number, scope: Scope): Promise<PlateRow[]> {
+  const [tasks, items] = await Promise.all([
+    query<PlateRow>(
+      `SELECT 'accounting' AS kind, t.id, t.title, COALESCE(c.trade_name, c.legal_name) AS context, NULL AS space_key, NULL AS item_key,
+              IF(t.reviewer_id = ? AND t.status = 'submitted', 'reviewer', 'assignee') AS role,
+              t.created_at AS added_at, DATE_FORMAT(t.due_date, '%Y-%m-%d') AS due_date, t.status, NULL AS status_category, t.priority,
+              ${dueState("t.due_date", "t.status <> 'submitted'")} AS due_state
+         FROM tasks t JOIN clients c ON c.id = t.client_id
+        WHERE ((t.assignee_id = ? AND t.status IN ('todo', 'in_progress', 'returned')) OR (t.reviewer_id = ? AND t.status = 'submitted'))
+          AND ${scope.sql.replaceAll("{c}", "t.client_id")}`,
+      [userId, userId, userId, ...scope.params],
+    ),
+    query<PlateRow>(
+      `SELECT 'workspace' AS kind, i.id, i.title, s.name AS context, s.space_key, CONCAT(s.space_key, '-', i.number) AS item_key, 'assignee' AS role,
+              i.created_at AS added_at, DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date, st.name AS status, st.category AS status_category, i.priority,
+              ${dueState("i.due_date", "1")} AS due_state
+         FROM project_items i
+         JOIN project_spaces s ON s.id = i.space_id
+         JOIN project_statuses st ON st.id = i.status_id
+        WHERE i.assignee_id = ? AND st.category <> 'done' AND s.archived_at IS NULL
+          AND EXISTS (SELECT 1 FROM project_space_members m WHERE m.space_id = s.id AND m.user_id = ? AND ${countedMembershipSql("m", "s")})`,
+      [userId, userId],
+    ),
+  ]);
+  return [...tasks, ...items];
+}

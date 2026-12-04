@@ -91,3 +91,16 @@ export async function setReadiness(actor: AuthUser, clientId: number, period: st
   await setClosingStatus(actor, clientId, period, status, reason);
   return checklist(actor, period);
 }
+
+const DUE_ORDER = { overdue: 0, today: 1, upcoming: 2, none: 3 } as const;
+
+/**
+ * "Everything on my plate": the signed-in person's accounting tasks and Workspace items in one read-only list,
+ * most urgent first (overdue, due today, then by due date; undated last). Only work assigned to them.
+ */
+export async function myPlate(actor: AuthUser) {
+  const rows = await repo.myPlate(actor.id, scopeOf(actor));
+  return rows
+    .map((r) => ({ ...r, id: Number(r.id) }))
+    .sort((a, b) => DUE_ORDER[a.due_state] - DUE_ORDER[b.due_state] || (a.due_date ?? "").localeCompare(b.due_date ?? "") || String(a.added_at).localeCompare(String(b.added_at)));
+}

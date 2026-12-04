@@ -7,6 +7,8 @@ import { checklistQuerySchema, closingParamsSchema, readinessSchema } from "./wo
 export const workspaceRoutes = Router();
 
 workspaceRoutes.get("/dashboard", controller.dashboard);
+// Read-only: the signed-in person's accounting tasks and Workspace items together.
+workspaceRoutes.get("/plate", controller.plate);
 workspaceRoutes.get("/clients", controller.clients);
 workspaceRoutes.get("/client-options", controller.clientOptions);
 workspaceRoutes.get("/clients/:id", validate({ params: idParam }), controller.client);
