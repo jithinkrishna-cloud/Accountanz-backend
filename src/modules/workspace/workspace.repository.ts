@@ -12,15 +12,16 @@ const OPEN_TASK = "t.status <> 'approved'";
 const OVERDUE = "(t.due_date < CURDATE() AND t.status IN ('todo', 'in_progress', 'returned'))";
 
 export async function taskCounts(userId: number) {
-  return (await queryOne<{ assigned: number; overdue: number; returned: number; to_review: number; due_week: number }>(
+  return (await queryOne<{ assigned: number; overdue: number; returned: number; to_review: number; due_week: number; due_today: number }>(
     `SELECT
        SUM(t.assignee_id = ? AND ${OPEN_TASK} AND t.status <> 'submitted') AS assigned,
        SUM(t.assignee_id = ? AND ${OVERDUE}) AS overdue,
        SUM(t.assignee_id = ? AND t.status = 'returned') AS returned,
        SUM(t.reviewer_id = ? AND t.status = 'submitted') AS to_review,
-       SUM(t.assignee_id = ? AND t.status IN ('todo', 'in_progress', 'returned') AND t.due_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 7 DAY) AS due_week
+       SUM(t.assignee_id = ? AND t.status IN ('todo', 'in_progress', 'returned') AND t.due_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 7 DAY) AS due_week,
+       SUM(t.assignee_id = ? AND t.status IN ('todo', 'in_progress', 'returned') AND t.due_date = CURDATE()) AS due_today
      FROM tasks t WHERE t.assignee_id = ? OR t.reviewer_id = ?`,
-    [userId, userId, userId, userId, userId, userId, userId],
+    [userId, userId, userId, userId, userId, userId, userId, userId],
   ))!;
 }
 
@@ -61,14 +62,25 @@ export const myClients = (userId: number, scope: Scope, period: string) =>
             COALESCE((SELECT GROUP_CONCAT(DISTINCT a.team_role ORDER BY a.team_role) FROM assignments a WHERE a.client_id = c.id AND a.user_id = ? AND ${activeAssignmentSql("a")}), '') AS roles,
             (SELECT p.name FROM engagements e JOIN packages p ON p.id = e.package_id WHERE e.client_id = c.id AND e.status = 'active' ORDER BY e.start_date DESC LIMIT 1) AS package_name,
             (SELECT COUNT(*) FROM tasks t WHERE t.client_id = c.id AND ${OPEN_TASK}) AS open_tasks,
+            -- Personal workload on this client, kept apart from the client's total. Mine = what I have to act on (same rule as
+            -- the dashboard's "My open tasks": not counting work I've submitted); team = open tasks assigned to anyone else.
+            (SELECT COUNT(*) FROM tasks t WHERE t.client_id = c.id AND t.assignee_id = ? AND t.status IN ('todo', 'in_progress', 'returned')) AS my_open_tasks,
+            (SELECT COUNT(*) FROM tasks t WHERE t.client_id = c.id AND ${OPEN_TASK} AND (t.assignee_id IS NULL OR t.assignee_id <> ?)) AS team_open_tasks,
+            (SELECT COUNT(*) FROM tasks t WHERE t.client_id = c.id AND t.status = 'submitted' AND t.reviewer_id = ?) AS my_reviews,
+            (SELECT COUNT(*) FROM tasks t WHERE t.client_id = c.id AND t.status = 'returned' AND t.assignee_id = ?) AS my_returned,
             (SELECT COUNT(*) FROM tasks t WHERE t.client_id = c.id AND ${OVERDUE}) AS overdue_tasks,
+            NULLIF(GREATEST(
+              COALESCE((SELECT MAX(t.updated_at) FROM tasks t WHERE t.client_id = c.id), '1970-01-01'),
+              COALESCE((SELECT MAX(d.created_at) FROM documents d WHERE d.client_id = c.id), '1970-01-01'),
+              COALESCE((SELECT MAX(m.created_at) FROM messages m JOIN message_threads mt ON mt.id = m.thread_id WHERE mt.client_id = c.id), '1970-01-01')
+            ), '1970-01-01') AS last_activity,
             (SELECT COUNT(*) FROM document_requests r WHERE r.client_id = c.id AND r.status = 'open') AS open_requests,
             (SELECT COUNT(*) FROM message_threads t WHERE t.client_id = c.id AND t.visibility = 'client' AND t.request_id IS NULL
                AND (SELECT u.portal_role IN ('client_owner', 'client_member') FROM messages m JOIN users u ON u.id = m.author_id
                      WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1)) AS awaiting_reply,
             COALESCE((SELECT pc.status FROM period_closings pc WHERE pc.client_id = c.id AND pc.period = ?), 'open') AS closing_status
        FROM clients c WHERE c.status <> 'exited' AND ${scope.sql.replaceAll("{c}", "c.id")} ORDER BY name`,
-    [userId, period, ...scope.params],
+    [userId, userId, userId, userId, userId, period, ...scope.params],
   );
 
 export const clientOptions = (scope: Scope) =>
@@ -119,7 +131,7 @@ const dueState = (col: string, open: string) =>
 export async function myPlate(userId: number, scope: Scope): Promise<PlateRow[]> {
   const [tasks, items] = await Promise.all([
     query<PlateRow>(
-      `SELECT 'accounting' AS kind, t.id, t.title, COALESCE(c.trade_name, c.legal_name) AS context, NULL AS space_key, NULL AS item_key,
+      `SELECT 'accounting' AS kind, t.id, t.title, COALESCE(c.trade_name, c.legal_name) AS context, t.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, NULL AS space_key, NULL AS item_key,
               IF(t.reviewer_id = ? AND t.status = 'submitted', 'reviewer', 'assignee') AS role,
               t.created_at AS added_at, DATE_FORMAT(t.due_date, '%Y-%m-%d') AS due_date, t.status, NULL AS status_category, t.priority,
               ${dueState("t.due_date", "t.status <> 'submitted'")} AS due_state
@@ -129,12 +141,14 @@ export async function myPlate(userId: number, scope: Scope): Promise<PlateRow[]>
       [userId, userId, userId, ...scope.params],
     ),
     query<PlateRow>(
-      `SELECT 'workspace' AS kind, i.id, i.title, s.name AS context, s.space_key, CONCAT(s.space_key, '-', i.number) AS item_key, 'assignee' AS role,
+      `SELECT 'workspace' AS kind, i.id, i.title, s.name AS context, wc.id AS client_id, COALESCE(wc.trade_name, wc.legal_name) AS client_name, s.space_key, CONCAT(s.space_key, '-', i.number) AS item_key, 'assignee' AS role,
               i.created_at AS added_at, DATE_FORMAT(i.due_date, '%Y-%m-%d') AS due_date, st.name AS status, st.category AS status_category, i.priority,
               ${dueState("i.due_date", "1")} AS due_state
          FROM project_items i
          JOIN project_spaces s ON s.id = i.space_id
          JOIN project_statuses st ON st.id = i.status_id
+         -- The client the item is about (its own, or its space's), so the plate can be filtered by client.
+         LEFT JOIN clients wc ON wc.id = COALESCE(i.client_id, s.client_id)
         WHERE i.assignee_id = ? AND st.category <> 'done' AND s.archived_at IS NULL
           AND EXISTS (SELECT 1 FROM project_space_members m WHERE m.space_id = s.id AND m.user_id = ? AND ${countedMembershipSql("m", "s")})`,
       [userId, userId],

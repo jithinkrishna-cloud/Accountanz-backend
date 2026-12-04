@@ -30,6 +30,7 @@ export async function dashboard(actor: AuthUser) {
       returned: n(tasks.returned),
       to_review: n(tasks.to_review),
       due_week: n(tasks.due_week),
+      due_today: n(tasks.due_today),
       open_requests: n(activity.open_requests),
       pending_approvals: n(activity.pending_approvals),
       awaiting_reply: n(activity.awaiting_reply),
