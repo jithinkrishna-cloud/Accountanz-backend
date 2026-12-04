@@ -133,3 +133,9 @@ export const findClientDocument = (clientId: number, id: number, db: Db = pool) 
 
 /** A folder by id alone (staff routes work out the client from the folder, then check access to it). */
 export const findFolderById = (id: number) => queryOne<FolderRow>(`SELECT ${COLS} FROM document_folders WHERE id = ?`, [id]);
+
+/** Active Accountanz admins: a client can share a private file with them for support. */
+export const supportStaff = () =>
+  query<{ user_id: number; full_name: string }>(
+    `SELECT id AS user_id, full_name FROM users WHERE portal_role IN ('super_admin', 'ops_admin') AND status = 'active' ORDER BY full_name`,
+  );

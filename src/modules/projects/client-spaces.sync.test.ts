@@ -25,7 +25,7 @@ vi.mock("./entitlement.js", () => ({
   isPortalAdminRole: (r: string) => r === "super_admin" || r === "ops_admin",
 }));
 vi.mock("./project.repository.js", () => ({
-  findPrimarySpace: m.findPrimarySpace,
+  findPrimarySpaceLocking: m.findPrimarySpace,
   lockClient: m.lockClient,
   listClientTeam: m.listClientTeam,
   listMembersWithSource: m.listMembersWithSource,

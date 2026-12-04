@@ -6,7 +6,7 @@ import { humanize } from "../../utils/format.js";
 import { recordAudit } from "../audit/audit.service.js";
 import * as assignmentRepo from "../assignments/assignment.repository.js";
 import { findClientById } from "../clients/client.repository.js";
-import { onClientTeamChanged } from "../projects/client-space-hooks.js";
+import { lockClientForTeamChange, onClientTeamChanged } from "../projects/client-space-hooks.js";
 import * as repo from "./staff-group.repository.js";
 import type { AssignGroupResult } from "./staff-group.types.js";
 import type { AssignGroupInput, StaffGroupInput } from "./staff-group.validation.js";
@@ -92,6 +92,7 @@ export async function assignGroup(actor: AuthUser, id: number, input: AssignGrou
 
   return withTransaction(async (conn) => {
     if (!(await repo.lockGroup(id, conn))) throw AppError.notFound("Group");
+    await lockClientForTeamChange(client.id, conn);
     const group = await repo.findGroup(id, conn);
     if (!group?.members.length) throw AppError.conflict("This group has no members");
 

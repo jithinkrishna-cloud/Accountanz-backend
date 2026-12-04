@@ -253,12 +253,17 @@ export async function addMember(spaceId: number, userId: number, role: SpaceRole
 }
 
 /** Distinct users with an active assignment on the client, in order of their first assignment. */
+/**
+ * Locking read of the client's team. A plain read uses the transaction's snapshot, which can predate an
+ * assignment another transaction committed meanwhile; the sync would then remove that person from the space.
+ */
 export const listClientTeam = (clientId: number, conn: PoolConnection) =>
   query<{ user_id: number; full_name: string; portal_role: string }>(
     `SELECT u.id AS user_id, u.full_name, u.portal_role
        FROM assignments a JOIN users u ON u.id = a.user_id
       WHERE a.client_id = ? AND ${activeAssignmentSql("a")} AND u.status <> 'disabled'
-      GROUP BY u.id, u.full_name, u.portal_role ORDER BY MIN(a.id)`,
+      GROUP BY u.id, u.full_name, u.portal_role ORDER BY MIN(a.id)
+      FOR SHARE OF a`,
     [clientId],
     conn,
   );

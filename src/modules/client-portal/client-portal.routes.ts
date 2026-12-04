@@ -43,6 +43,8 @@ clientPortalRoutes.get("/dashboard", c.dashboard);
 clientPortalRoutes.get("/business", c.business);
 clientPortalRoutes.get("/team", c.team);
 clientPortalRoutes.get("/team/:id", validate({ params: idParam }), c.teamMember);
+// Accountanz admins a file can be shared with for support (they see private files only when shared).
+clientPortalRoutes.get("/support-staff", c.supportStaff);
 clientPortalRoutes.get("/documents", c.documents);
 clientPortalRoutes.post("/documents", documentUpload(), multipartFields(uploadMetaSchema), c.upload);
 clientPortalRoutes.get("/documents/:id/file", validate({ params: idParam }), c.downloadDocument);

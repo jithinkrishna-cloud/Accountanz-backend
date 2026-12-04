@@ -159,13 +159,14 @@ describe("ensurePrimarySpace", () => {
 
 describe("archivePrimaryForClient", () => {
   it("archives and audits", async () => {
-    m.findPrimarySpace.mockResolvedValue({ id: 5, archived_at: null });
+    m.findPrimarySpaceLocking.mockResolvedValue({ id: 5, archived_at: null });
     await cs.archivePrimaryForClient(admin, 1, conn);
+    expect(m.findPrimarySpaceLocking).toHaveBeenCalledWith(1, conn);
     expect(m.setArchived).toHaveBeenCalledWith(5, true, conn);
     expect(m.recordAudit).toHaveBeenCalledWith(admin, expect.objectContaining({ entityId: 5, clientId: 1 }), conn);
   });
   it("is a no-op without a primary", async () => {
-    m.findPrimarySpace.mockResolvedValue(undefined);
+    m.findPrimarySpaceLocking.mockResolvedValue(undefined);
     await cs.archivePrimaryForClient(admin, 1, conn);
     expect(m.setArchived).not.toHaveBeenCalled();
     expect(m.recordAudit).not.toHaveBeenCalled();

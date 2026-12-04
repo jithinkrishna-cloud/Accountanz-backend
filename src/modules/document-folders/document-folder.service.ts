@@ -2,7 +2,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { withTransaction } from "../../database/connection.js";
 import type { AuthUser } from "../../types/auth.types.js";
 import { AppError } from "../../utils/app-error.js";
-import { activeTeamRoles, isAdmin, requireClientAccess } from "../access/client-access.js";
+import { activeTeamRoles, requireClientAccess } from "../access/client-access.js";
 import { recordAudit } from "../audit/audit.service.js";
 import { notifyShared } from "../notifications/notification.service.js";
 import * as repo from "./document-folder.repository.js";
@@ -36,13 +36,13 @@ export async function listFolders(clientId: number) {
 // ───────────── Privacy: which client files staff can see ─────────────
 
 /**
- * Files the client uploads are private to the client until shared. Admins see every document. Accountants (already
- * limited to their clients by clientScope) see: files the team uploaded, files sent for a team request, files shared
- * with them directly, files in a staff folder (shared tree, any depth below it) and files in a folder shared with
- * them (or under one). Returns a predicate over the alias.
+ * Files the client uploads are private to the client until shared, and that holds for admins too: the portal promises
+ * clients their files stay private until they share them. Staff (accountants are also limited to their clients by
+ * clientScope) see: files the team uploaded, files sent for a team request, files shared with them directly, files in
+ * a staff folder (shared tree, any depth below it) and files in a folder shared with them (or under one). Returns a
+ * predicate over the alias.
  */
 export function documentVisibility(actor: AuthUser, alias = "d"): { sql: string; params: number[] } {
-  if (isAdmin(actor)) return { sql: "1 = 1", params: [] };
   return {
     sql: `(${alias}.request_id IS NOT NULL
            OR ${alias}.uploaded_by IN (SELECT su.id FROM users su WHERE su.portal_role NOT IN ('client_owner', 'client_member'))
@@ -54,17 +54,21 @@ export function documentVisibility(actor: AuthUser, alias = "d"): { sql: string;
 
 /** Same rule for one document already loaded. */
 export async function canSeeDocument(actor: AuthUser, doc: { id: number; folder_id: number | null; request_id: number | null; from_client: 0 | 1 | boolean }) {
-  if (isAdmin(actor) || doc.request_id !== null || !doc.from_client) return true;
+  if (doc.request_id !== null || !doc.from_client) return true;
   if ((await repo.documentShareIds(doc.id)).includes(actor.id)) return true;
   return doc.folder_id !== null && (await repo.visibleFolderIds(actor.id)).includes(doc.folder_id);
 }
 
 // ───────────── Sharing ─────────────
 
-/** Share targets must be on the company's accounting team today. */
+/** Accountanz admins a client can share with for support (admins see private files only when shared). */
+export const listSupportStaff = () => repo.supportStaff();
+
+/** Share targets must be on the company's accounting team today, or be Accountanz support (an active admin). */
 async function assertTeam(clientId: number, userIds: number[]) {
+  const support = new Set((await repo.supportStaff()).map((s) => s.user_id));
   for (const userId of userIds) {
-    if ((await activeTeamRoles(userId, clientId)).length === 0) {
+    if (!support.has(userId) && (await activeTeamRoles(userId, clientId)).length === 0) {
       throw new AppError("VALIDATION_ERROR", "You can only share with people on your accounting team", { fieldErrors: { user_ids: ["Pick people from your accounting team"] } });
     }
   }
@@ -196,14 +200,14 @@ export async function moveDocument(actor: AuthUser, clientId: number, documentId
 
 // ───────────── Staff side (admin and team portals) ─────────────
 
-/** Folder ids this staff member can see (null = every folder: admins). */
-const staffVisibleIds = async (actor: AuthUser) => (isAdmin(actor) ? null : new Set(await repo.visibleFolderIds(actor.id)));
+/** Folder ids this staff member can see (admins included: client folders are private until shared). */
+const staffVisibleIds = async (actor: AuthUser) => new Set(await repo.visibleFolderIds(actor.id));
 
 /** A folder of the client that this staff member can see; a hidden client folder answers like a missing one. */
 export async function requireStaffFolder(actor: AuthUser, clientId: number, id: number) {
   const folder = await requireFolder(clientId, id);
   const visible = await staffVisibleIds(actor);
-  if (visible && !visible.has(id)) throw AppError.notFound("Folder");
+  if (!visible.has(id)) throw AppError.notFound("Folder");
   return folder;
 }
 
@@ -212,11 +216,11 @@ export async function assertStaffFolder(actor: AuthUser, clientId: number, folde
   if (folderId) await requireStaffFolder(actor, clientId, folderId);
 }
 
-/** The client's folders this staff member may see: admins all; others staff folders plus folders shared with them. */
+/** The client's folders this staff member may see: staff folders plus folders shared with them (admins too). */
 export async function listStaffFolders(actor: AuthUser, clientId: number) {
   await requireClientAccess(actor, clientId);
   const [folders, visible] = await Promise.all([listFolders(clientId), staffVisibleIds(actor)]);
-  return visible ? folders.filter((f) => visible.has(f.id)) : folders;
+  return folders.filter((f) => visible.has(f.id));
 }
 
 export async function createStaffFolder(actor: AuthUser, input: CreateFolderInput & { client_id: number }) {

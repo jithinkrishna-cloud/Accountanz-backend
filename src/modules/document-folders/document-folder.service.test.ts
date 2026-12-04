@@ -12,6 +12,7 @@ const m = vi.hoisted(() => ({
   moveDocument: vi.fn(),
   recordAudit: vi.fn(),
   documentShareIds: vi.fn(),
+  supportStaff: vi.fn(),
   visibleFolderIds: vi.fn(),
   findFolderById: vi.fn(),
   requireClientAccess: vi.fn(),
@@ -49,6 +50,7 @@ beforeEach(() => {
   m.listFolders.mockResolvedValue([]);
   m.listShares.mockResolvedValue([]);
   m.requireClientAccess.mockResolvedValue(undefined);
+  m.supportStaff.mockResolvedValue([{ user_id: 1, full_name: "Accountanz Admin" }]);
 });
 
 describe("folder paths", () => {
@@ -122,7 +124,7 @@ describe("privacy: which client files an accountant can see", () => {
     expect(await service.canSeeDocument(bookkeeper, { ...clientFile, folder_id: null })).toBe(false);
   });
 
-  it("shared directly, through a folder, sent for a request, uploaded by the team, or admin: visible", async () => {
+  it("shared directly, through a folder, sent for a request or uploaded by the team: visible; admins follow the same rule", async () => {
     m.documentShareIds.mockResolvedValueOnce([7]);
     expect(await service.canSeeDocument(bookkeeper, clientFile)).toBe(true);
     m.documentShareIds.mockResolvedValueOnce([]);
@@ -130,7 +132,20 @@ describe("privacy: which client files an accountant can see", () => {
     expect(await service.canSeeDocument(bookkeeper, clientFile)).toBe(true);
     expect(await service.canSeeDocument(bookkeeper, { ...clientFile, request_id: 9 })).toBe(true);
     expect(await service.canSeeDocument(bookkeeper, { ...clientFile, from_client: 0 })).toBe(true);
+    m.documentShareIds.mockResolvedValueOnce([]);
+    m.visibleFolderIds.mockResolvedValueOnce([]);
+    expect(await service.canSeeDocument(admin, clientFile)).toBe(false);
+    m.documentShareIds.mockResolvedValueOnce([1]);
     expect(await service.canSeeDocument(admin, clientFile)).toBe(true);
+  });
+
+  it("can share with Accountanz support (an active admin) for support, though they aren't on the team", async () => {
+    m.findClientDocument.mockResolvedValue({ id: 50, file_name: "a.pdf", folder_id: null });
+    m.listDocumentShares.mockResolvedValue([]);
+    m.documentShareIds.mockResolvedValueOnce([]);
+    m.activeTeamRoles.mockResolvedValue([]);
+    await service.shareDocument(owner, { clientId: 3, clientName: "ABC" }, 50, [1]);
+    expect(m.addDocumentShares).toHaveBeenCalledWith(50, [1], 21, expect.anything());
   });
 
   it("can only share with people on the company's team, and emails only people newly added", async () => {
@@ -228,7 +243,7 @@ describe("staff folders (shared tree)", () => {
     await expect(service.createStaffFolder(bookkeeper, { client_id: 3, parent_id: 5, name: "x" })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("staff create staff folders; accountants list only what they can see, admins everything", async () => {
+  it("staff create staff folders; staff, admins included, list only what they can see", async () => {
     m.findFolder.mockResolvedValue(folder(10, null, "Payroll", 3, 1));
     await service.createStaffFolder(bookkeeper, { client_id: 3, parent_id: null, name: "Payroll" });
     expect(m.insertFolder).toHaveBeenCalledWith({ clientId: 3, parentId: null, name: "Payroll", userId: 7, staff: true }, expect.anything());
@@ -237,7 +252,7 @@ describe("staff folders (shared tree)", () => {
     m.listFolders.mockResolvedValue([folder(1, null, "Personal"), folder(2, null, "Nov 2026", 3, 1)]);
     m.visibleFolderIds.mockResolvedValue([2]);
     expect((await service.listStaffFolders(bookkeeper, 3)).map((f) => f.id)).toEqual([2]);
-    expect((await service.listStaffFolders(admin, 3)).map((f) => f.id)).toEqual([1, 2]);
+    expect((await service.listStaffFolders(admin, 3)).map((f) => f.id)).toEqual([2]);
   });
 
   it("visibility: files in staff folders (and below them) are visible to the team", async () => {
@@ -247,7 +262,8 @@ describe("staff folders (shared tree)", () => {
     expect(v.sql).toContain("document_folder_shares");
     expect(v.sql).toContain("RECURSIVE");
     expect(v.params).toEqual([7, 7]);
-    expect(service.documentVisibility(admin).sql).toBe("1 = 1");
+    expect(service.documentVisibility(admin).sql).toBe(v.sql);
+    expect(service.documentVisibility(admin).params).toEqual([1, 1]);
 
     m.documentShareIds.mockResolvedValue([]);
     m.visibleFolderIds.mockResolvedValueOnce([2]);

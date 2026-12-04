@@ -8,7 +8,7 @@ import { activeTeamRoles, clientScope, isAdmin, requireClientAccess, TASK_MANAGE
 import { recordAudit } from "../audit/audit.service.js";
 import { emitWorkflowEvent } from "../workflows/workflow.events.js";
 import { notifyDocumentRequested } from "../notifications/notification.service.js";
-import { listFoldersForClients } from "../document-folders/document-folder.repository.js";
+import { listFoldersForClients, VISIBLE_FOLDERS_SQL } from "../document-folders/document-folder.repository.js";
 import { assertStaffFolder, canSeeDocument, createRequestFolder, documentVisibility, folderPaths, moveDocument } from "../document-folders/document-folder.service.js";
 import type { MoveDocumentInput } from "../document-folders/document-folder.validation.js";
 import { queueOnUpload } from "../ocr/ocr.service.js";
@@ -41,7 +41,15 @@ async function assertTaskOnClient(taskId: number | null | undefined, clientId: n
 export async function listDocuments(actor: AuthUser, q: DocumentListQuery) {
   const scope = clientScope(actor, "d.client_id");
   const visible = documentVisibility(actor, "d");
-  const page = await repo.listDocuments(q, { sql: `${scope.sql} AND ${visible.sql}`, params: [...scope.params, ...visible.params] });
+  const where = { sql: `${scope.sql} AND ${visible.sql}`, params: [...scope.params, ...visible.params] };
+  // A file shared on its own can sit in a client folder this accountant can't open: show it at the top level
+  // instead, or they could only find it by searching.
+  if (q.folder_id === "root") {
+    where.sql += ` AND (d.folder_id IS NULL OR d.folder_id NOT IN (${VISIBLE_FOLDERS_SQL}))`;
+    where.params.push(actor.id);
+    q = { ...q, folder_id: undefined };
+  }
+  const page = await repo.listDocuments(q, where);
   // The client's own folder ("Bank / 2026 / March") so staff can see where a file was filed.
   const clientIds = [...new Set(page.items.filter((d) => d.folder_id).map((d) => d.client_id))];
   const paths = folderPaths(await listFoldersForClients(clientIds));

@@ -48,15 +48,19 @@ export async function getDashboard(ctx: ClientContext) {
 }
 
 export async function getBusiness(ctx: ClientContext) {
-  const [company, branches, tax_details, stakeholders, financial_profile, service_requirements] = await Promise.all([
+  const [company, branches, tax_details, stakeholders, financial_profile, service_requirements, engagement] = await Promise.all([
     repo.business(ctx.clientId),
     repo.branches(ctx.clientId),
     repo.taxDetails(ctx.clientId),
     repo.stakeholders(ctx.clientId),
     repo.financialProfile(ctx.clientId),
     repo.serviceRequirements(ctx.clientId),
+    repo.openEngagement(ctx.clientId),
   ]);
-  return { ...company, branches, tax_details, stakeholders, financial_profile, service_requirements };
+  // The services the company's plan covers (what it actually gets), alongside what it asked for at onboarding.
+  const pkg = engagement ? await findPackageById(engagement.package_id) : null;
+  const plan = pkg ? { name: pkg.name, services: pkg.services.map((s) => s.name) } : null;
+  return { ...company, branches, tax_details, stakeholders, financial_profile, service_requirements, plan };
 }
 
 /** The client's team, with each person's verified qualifications and whether they are on leave or covering. */

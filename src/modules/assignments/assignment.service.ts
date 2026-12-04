@@ -5,7 +5,7 @@ import { AppError } from "../../utils/app-error.js";
 import { humanize } from "../../utils/format.js";
 import { recordAudit } from "../audit/audit.service.js";
 import * as clientRepo from "../clients/client.repository.js";
-import { onClientTeamChanged } from "../projects/client-space-hooks.js";
+import { lockClientForTeamChange, onClientTeamChanged } from "../projects/client-space-hooks.js";
 import * as repo from "./assignment.repository.js";
 import type { AssignmentInput, AssignmentListQuery, AssignmentUpdateInput } from "./assignment.validation.js";
 
@@ -36,6 +36,7 @@ export async function createAssignment(actor: AuthUser, input: AssignmentInput) 
   }
 
   const id = await withTransaction(async (conn) => {
+    await lockClientForTeamChange(input.client_id, conn);
     let replaced: repo.LockedAssignment | null = null;
     if (input.replaces_id) {
       replaced = await repo.lockAssignment(input.replaces_id, conn);

@@ -3,6 +3,7 @@ import type { AuthUser } from "../../types/auth.types.js";
 import { logger } from "../../utils/logger.js";
 import { recordAudit } from "../audit/audit.service.js";
 import { archivePrimaryForClient, ensurePrimarySpace, syncPrimaryMembers } from "./client-spaces.js";
+import { effectiveEntitlement } from "./entitlement.js";
 import * as repo from "./project.repository.js";
 
 /** InnoDB rolls back the whole transaction on a deadlock, so there is no savepoint left to return to. */
@@ -52,9 +53,28 @@ export const onEngagementActivated = (actor: AuthUser, clientId: number, conn: P
 export const onEngagementEnded = (actor: AuthUser, clientId: number, conn: PoolConnection) =>
   guarded(actor, clientId, "engagement ended", conn, () => archivePrimaryForClient(actor, clientId, conn));
 
+/**
+ * Call first in a transaction that inserts assignments, before the insert. The insert's foreign key takes a
+ * shared lock on the client row and onClientTeamChanged later locks it exclusively; two concurrent assignments
+ * each holding the shared lock would deadlock on that upgrade. Locking up front makes them queue instead.
+ */
+export const lockClientForTeamChange = (clientId: number, conn: PoolConnection) => repo.lockClient(clientId, conn);
+
+/**
+ * Any assignment change (one person or a whole group). A client with an active package but no primary
+ * space gets one here, so assigning the team is enough to open the Workspace. Without an active package
+ * nothing is created; an archived primary (engagement ended) is left archived, never restored.
+ */
 export const onClientTeamChanged = (actor: AuthUser, clientId: number, conn: PoolConnection) =>
   guarded(actor, clientId, "team changed", conn, async () => {
-    const primary = await repo.findPrimarySpace(clientId, conn);
-    if (!primary || primary.archived_at) return;
+    // Serialises concurrent assignments on this client, so two of them can't both create the primary.
+    await repo.lockClient(clientId, conn);
+    // A locking read sees a space another transaction committed after ours began; a plain read may not.
+    const primary = await repo.findPrimarySpaceLocking(clientId, conn);
+    if (primary?.archived_at) return;
+    if (!primary) {
+      if (!(await effectiveEntitlement(clientId, conn))) return;
+      await ensurePrimarySpace(actor, clientId, conn);
+    }
     await syncPrimaryMembers(actor, clientId, conn);
   });

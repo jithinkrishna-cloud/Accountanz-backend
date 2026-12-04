@@ -276,11 +276,13 @@ const VIEW_SQL: Record<TaskView, string> = {
 
 /** One page of the person's tasks for a view, with how many tasks each view holds. */
 export async function personTasks(userId: number, q: { view: TaskView; q?: string; clientId?: number; page: number; pageSize: number }, db: Db = pool) {
-  const where = ["t.assignee_id = ?", VIEW_SQL[q.view]];
+  // Search and client narrow both the list and the per-view counts; the view only narrows the list.
+  const filters = ["t.assignee_id = ?"];
   const params: Param[] = [userId];
-  if (q.q) (where.push("(t.title LIKE ? OR c.legal_name LIKE ? OR c.trade_name LIKE ?)"), params.push(`%${q.q}%`, `%${q.q}%`, `%${q.q}%`));
-  if (q.clientId) (where.push("t.client_id = ?"), params.push(q.clientId));
-  const whereSql = where.join(" AND ");
+  if (q.q) (filters.push("(t.title LIKE ? OR c.legal_name LIKE ? OR c.trade_name LIKE ?)"), params.push(`%${q.q}%`, `%${q.q}%`, `%${q.q}%`));
+  if (q.clientId) (filters.push("t.client_id = ?"), params.push(q.clientId));
+  const filterSql = filters.join(" AND ");
+  const whereSql = `${filterSql} AND ${VIEW_SQL[q.view]}`;
   const [items, total, counts] = await Promise.all([
     query<{ id: number; title: string; client_id: number; client_name: string; period: string; status: string; due_date: string | null; overdue: number; reviewer_name: string | null; minutes: number; updated_at: string }>(
       `SELECT t.id, t.title, t.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, t.period, t.status,
@@ -300,8 +302,8 @@ export async function personTasks(userId: number, q: { view: TaskView; q?: strin
       `SELECT COALESCE(SUM(${VIEW_SQL.open}), 0) AS open, COALESCE(SUM(${VIEW_SQL.overdue}), 0) AS overdue,
               COALESCE(SUM(${VIEW_SQL.review}), 0) AS review, COALESCE(SUM(${VIEW_SQL.returned}), 0) AS returned,
               COALESCE(SUM(${VIEW_SQL.approved}), 0) AS approved, COUNT(*) AS \`all\`
-         FROM tasks t WHERE t.assignee_id = ?`,
-      [userId],
+         FROM tasks t JOIN clients c ON c.id = t.client_id WHERE ${filterSql}`,
+      params,
       db,
     ),
   ]);

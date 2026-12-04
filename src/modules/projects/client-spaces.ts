@@ -77,7 +77,7 @@ export async function ensurePrimarySpace(actor: AuthUser, clientId: number, conn
 }
 
 export async function archivePrimaryForClient(actor: AuthUser, clientId: number, conn: PoolConnection): Promise<void> {
-  const primary = await repo.findPrimarySpace(clientId, conn);
+  const primary = await repo.findPrimarySpaceLocking(clientId, conn);
   if (!primary) return;
   await repo.setArchived(primary.id, true, conn);
   await recordAudit(actor, { action: "Workspace client space archived", entityType: "ProjectSpace", entityId: primary.id, clientId, details: "Client engagement ended" }, conn);
@@ -91,7 +91,8 @@ export async function archivePrimaryForClient(actor: AuthUser, clientId: number,
 export async function syncPrimaryMembers(actor: AuthUser, clientId: number, conn: PoolConnection) {
   const result = { added: [] as number[], removed: [] as number[], issues: [] as { userId: number; reason: SyncIssueReason }[] };
   await repo.lockClient(clientId, conn);
-  const space = await repo.findPrimarySpace(clientId, conn);
+  // Locking read: under REPEATABLE READ a plain read can miss a space committed by a concurrent assignment.
+  const space = await repo.findPrimarySpaceLocking(clientId, conn);
   if (!space) return result;
 
   const [team, members, entitlement] = await Promise.all([repo.listClientTeam(clientId, conn), repo.listMembersWithSource(space.id, conn), effectiveEntitlement(clientId, conn)]);
