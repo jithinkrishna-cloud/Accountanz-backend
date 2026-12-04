@@ -24,6 +24,18 @@ export const registerSchema = z.object({
   company: prospectBodySchema.omit({ notes: true }),
 });
 
+/** Step 1 of the self-serve signup: just the owner. The company details come in the next steps. */
+export const signupAccountSchema = z.object({
+  fullName: z.string().trim().min(2, "Enter your full name").max(150),
+  email,
+  phone: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[\s-]/g, "").replace(/^\+?91(?=\d{10}$)/, ""))
+    .pipe(z.string().regex(/^[6-9]\d{9}$/, "Enter a 10-digit mobile number")),
+  password: passwordSchema,
+});
+
 export const accountantRoleSchema = z.enum(["bookkeeper", "finance_manager", "cfo"]);
 
 export const registerAccountantSchema = z.object({
@@ -43,5 +55,6 @@ export const resetPasswordSchema = z.object({
 
 export type LoginInput = z.infer<typeof loginSchema>;
 export type RegisterInput = z.infer<typeof registerSchema>;
+export type SignupAccountInput = z.infer<typeof signupAccountSchema>;
 export type RegisterAccountantInput = z.infer<typeof registerAccountantSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;

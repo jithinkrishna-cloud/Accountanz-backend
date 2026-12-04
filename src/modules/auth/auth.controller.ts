@@ -14,6 +14,12 @@ export async function register(req: Request, res: Response) {
   res.status(201).json({ user });
 }
 
+export async function startSignup(req: Request, res: Response) {
+  const { user, session } = await service.startSignup(req.body);
+  setAuthCookies(res, session.accessToken, session.refreshToken);
+  res.status(201).json({ user });
+}
+
 export async function registerAccountant(req: Request, res: Response) {
   res.status(201).json(await service.registerAccountant(req.body));
 }

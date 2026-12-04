@@ -21,6 +21,7 @@ import { proofUpload } from "../compliance/compliance.routes.js";
 import { AppError } from "../../utils/app-error.js";
 import { approvalDecisionSchema, clientTaskSchema, meetingRequestSchema, newThreadSchema, portalBranchSchema, portalClientUpdateSchema, portalFinancialProfileSchema, portalServicesSchema, portalStakeholderParams, portalStakeholderSchema, replySchema, settingsSchema, tasksQuerySchema, uploadMetaSchema } from "./client-portal.validation.js";
 import { startInvoicePayment } from "../payments/easebuzz/easebuzz.service.js";
+import { signupRoutes } from "../signup/signup.routes.js";
 import { attachDocumentSchema, createFolderSchema, moveDocumentSchema, renameFolderSchema, shareFolderSchema } from "../document-folders/document-folder.validation.js";
 
 /** Resolves the signed-in user's company once per request; every handler reads only that company. */
@@ -35,6 +36,7 @@ export const clientPortalRoutes = Router();
 clientPortalRoutes.use(authenticate, authorize(...CLIENT_ROLES));
 clientPortalRoutes.get("/context", c.context);
 clientPortalRoutes.use(withClient);
+clientPortalRoutes.use("/signup", signupRoutes);
 clientPortalRoutes.use(exploreRoutes);
 
 clientPortalRoutes.get("/dashboard", c.dashboard);

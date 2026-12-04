@@ -1,7 +1,7 @@
 ﻿import bcrypt from "bcryptjs";
 import type { PoolConnection } from "mysql2/promise";
 import { env } from "../../config/env.js";
-import { pool, withTransaction } from "../../database/connection.js";
+import { execute, pool, withTransaction } from "../../database/connection.js";
 import { portalOf, type AuthUser } from "../../types/auth.types.js";
 import { AppError } from "../../utils/app-error.js";
 import { newOpaqueToken, sha256 } from "../../utils/crypto.js";
@@ -13,13 +13,14 @@ import { recordAudit } from "../audit/audit.service.js";
 import { linkClientUser } from "../clients/client.repository.js";
 import { notifyAccountantRegistrationPending, notifyCompanyRegistered } from "../notifications/notification.service.js";
 import { openProspect } from "../onboarding/onboarding.service.js";
+import type { ProspectInput } from "../onboarding/onboarding.validation.js";
 import { insertStaffProfile } from "../staff/staff.repository.js";
 import { findUserByEmail, findUserById, insertUser, isRejectedStaff, setPassword, touchLastLogin } from "../users/user.repository.js";
 import type { PublicUser, UserRow } from "../users/user.types.js";
 import * as repo from "./auth.repository.js";
 import { refreshTtlMs, signAccessToken } from "./auth.tokens.js";
 import type { IssuedSession, UserTokenPurpose } from "./auth.types.js";
-import type { LoginInput, RegisterAccountantInput, RegisterInput, ResetPasswordInput } from "./auth.validation.js";
+import type { LoginInput, RegisterAccountantInput, RegisterInput, ResetPasswordInput, SignupAccountInput } from "./auth.validation.js";
 
 const BCRYPT_ROUNDS = 12;
 const RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -86,6 +87,44 @@ export async function register(input: RegisterInput): Promise<{ user: PublicUser
   });
   void notifyCompanyRegistered(result.caseId);
   return { user: result.user, session: result.session };
+}
+
+/**
+ * Step 1 of the self-serve signup: the owner's account plus a placeholder company (named in step 3), so the
+ * wizard's answers are saved as they go and the owner can leave and come back. Admins are told once the company
+ * is named, not now.
+ */
+export async function startSignup(input: SignupAccountInput): Promise<{ user: PublicUser; session: IssuedSession }> {
+  if (await findUserByEmail(input.email)) {
+    const message = "An account with this email already exists. Log in to continue.";
+    throw new AppError("CONFLICT", message, { fieldErrors: { email: [message] } });
+  }
+  const passwordHash = await hashPassword(input.password);
+  return withTransaction(async (conn) => {
+    const id = await insertUser(
+      { email: input.email, fullName: input.fullName, phone: input.phone, role: "client_owner", passwordHash, status: "active" },
+      conn,
+    );
+    const user = (await findUserById(id, conn))!;
+    const actor = toAuthUser(user);
+    await recordAudit(actor, { action: "Account registered", entityType: "User", entityId: id, details: "Self-serve signup started" }, conn);
+    const { clientId, caseId } = await openProspect(
+      actor,
+      {
+        legal_name: `${input.fullName} (company to be named)`,
+        primary_contact_name: input.fullName,
+        primary_contact_email: input.email,
+        primary_contact_phone: input.phone,
+        accounting_software: "none",
+        notes: `Self-serve signup on the Accountanz platform by ${input.fullName} (${input.email}).`,
+      } as ProspectInput,
+      conn,
+      "Signup started",
+    );
+    await execute(`UPDATE onboarding_cases SET signup_step = 2 WHERE id = ?`, [caseId], conn);
+    await linkClientUser(clientId, id, "owner", true, conn);
+    return { user: toPublicUser(user), session: await issueSession(user, conn) };
+  });
 }
 
 /**

@@ -1,3 +1,4 @@
+import { completePaidSignup, notifyAdmins } from "../../signup/signup.payment.js";
 import { randomBytes } from "node:crypto";
 import { env } from "../../../config/env.js";
 import { execute, queryOne, withTransaction } from "../../../database/connection.js";
@@ -81,9 +82,10 @@ export async function applyEasebuzzResult(body: unknown): Promise<{ outcome: Out
     logger.warn({ txnid: p.txnid }, "Easebuzz response rejected: missing txnid or hash mismatch");
     return { outcome: "invalid" };
   }
-  return withTransaction(async (conn) => {
-    const tx = await queryOne<{ id: number; invoice_id: number; client_id: number; amount: number; status: string }>(
-      `SELECT id, invoice_id, client_id, amount, status FROM gateway_transactions WHERE txnid = ? FOR UPDATE`,
+  const signup = { caseId: null as number | null };
+  const result = await withTransaction(async (conn) => {
+    const tx = await queryOne<{ id: number; invoice_id: number; client_id: number; amount: number; status: string; initiated_by: number | null }>(
+      `SELECT id, invoice_id, client_id, amount, status, initiated_by FROM gateway_transactions WHERE txnid = ? FOR UPDATE`,
       [p.txnid!],
       conn,
     );
@@ -111,7 +113,11 @@ export async function applyEasebuzzResult(body: unknown): Promise<{ outcome: Out
     );
     const open = invoice?.status === "issued" || invoice?.status === "overdue";
     const fullyPaid = open && round2(invoice.balance - tx.amount) <= 0;
-    if (fullyPaid) await paymentRepo.markInvoicePaid(tx.invoice_id, conn);
+    if (fullyPaid) {
+      await paymentRepo.markInvoicePaid(tx.invoice_id, conn);
+      // A signup invoice: paying it confirms the chosen package.
+      signup.caseId = await completePaidSignup(tx.invoice_id, tx.initiated_by, conn);
+    }
     if (!open) logger.warn({ txnid: p.txnid, invoice: invoice?.invoice_number, status: invoice?.status }, "Easebuzz payment received for an invoice that was no longer open");
     await execute(`UPDATE gateway_transactions SET status = 'success', easepayid = ?, payment_id = ? WHERE id = ?`, [p.easepayid ?? null, r.insertId, tx.id], conn);
     await recordAudit(
@@ -127,4 +133,6 @@ export async function applyEasebuzzResult(body: unknown): Promise<{ outcome: Out
     );
     return { outcome: "success" as const, invoiceId: tx.invoice_id };
   });
+  if (signup.caseId) void notifyAdmins(signup.caseId, "paid at signup", "Package confirmed by online payment. Assign the team and activate the engagement.");
+  return result;
 }
