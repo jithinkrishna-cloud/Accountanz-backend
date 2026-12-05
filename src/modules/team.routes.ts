@@ -12,6 +12,7 @@ import { staffReviewRoutes } from "./reviews/review.routes.js";
 import { staffTaskRoutes } from "./tasks/task.routes.js";
 import { teamTimesheetRoutes } from "./timesheets/timesheet.routes.js";
 import { workflowTeamRoutes } from "./workflows/workflow.routes.js";
+import { journlStaffRoutes } from "./journl/journl.routes.js";
 import { workspaceRoutes } from "./workspace/workspace.routes.js";
 import { staffSelfRoutes } from "./staff/staff.people.routes.js";
 
@@ -28,6 +29,7 @@ teamRoutes.use("/tasks", staffTaskRoutes);
 teamRoutes.use("/timesheet", teamTimesheetRoutes);
 teamRoutes.use("/reviews", staffReviewRoutes);
 teamRoutes.use("/workspace", workspaceRoutes);
+teamRoutes.use("/journl", journlStaffRoutes);
 teamRoutes.use("/documents", documentRoutes);
 teamRoutes.use("/compliance", complianceRoutes);
 teamRoutes.use("/reports", reportRoutes);

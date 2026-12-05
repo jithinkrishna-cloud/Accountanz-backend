@@ -23,6 +23,7 @@ import { approvalDecisionSchema, clientTaskSchema, meetingRequestSchema, newThre
 import { startInvoicePayment } from "../payments/easebuzz/easebuzz.service.js";
 import { signupRoutes } from "../signup/signup.routes.js";
 import { attachDocumentSchema, createFolderSchema, moveDocumentSchema, renameFolderSchema, shareFolderSchema } from "../document-folders/document-folder.validation.js";
+import { journlPortalStatus, publishedForClient } from "../journl/journl.results.js";
 
 /** Resolves the signed-in user's company once per request; every handler reads only that company. */
 const withClient: RequestHandler = async (req, res, next) => {
@@ -65,6 +66,9 @@ clientPortalRoutes.post("/tasks", validate({ body: clientTaskSchema }), c.create
 clientPortalRoutes.patch("/tasks/:id", validate({ params: idParam, body: clientTaskSchema }), c.updateTask);
 clientPortalRoutes.delete("/tasks/:id", validate({ params: idParam }), c.deleteTask);
 clientPortalRoutes.get("/reports", c.reports);
+// JournL: the connection status and the financial results the team has published (never live or draft figures).
+clientPortalRoutes.get("/journl", async (_req, res) => void res.json(await journlPortalStatus((res.locals.client as ClientContext).clientId)));
+clientPortalRoutes.get("/financials", async (_req, res) => void res.json({ items: await publishedForClient((res.locals.client as ClientContext).clientId) }));
 clientPortalRoutes.get("/reports/:id/file", validate({ params: idParam }), c.downloadReport);
 clientPortalRoutes.get("/approvals", c.approvals);
 clientPortalRoutes.post("/approvals/:id/decision", validate({ params: idParam, body: approvalDecisionSchema }), c.decideApproval);

@@ -3,6 +3,7 @@ import { env } from "./config/env.js";
 import { pool } from "./database/connection.js";
 import { registerHousekeepingJobs } from "./jobs/housekeeping.js";
 import { jobRunner } from "./jobs/job-runner.js";
+import { registerJournlJobs } from "./modules/journl/journl.job.js";
 import { registerComplianceJobs } from "./modules/compliance/compliance.service.js";
 import { registerStaffJobs } from "./modules/staff/staff.leave.js";
 import { registerMeetingJobs } from "./modules/meetings/meeting.service.js";
@@ -14,6 +15,7 @@ import { logger } from "./utils/logger.js";
 // Background jobs run from the jobs table: each runs on one server at a time, however many servers there are.
 registerOcrJobs(jobRunner);
 registerComplianceJobs(jobRunner);
+registerJournlJobs(jobRunner);
 registerStaffJobs(jobRunner);
 registerMeetingJobs(jobRunner);
 registerNotificationJobs(jobRunner);
