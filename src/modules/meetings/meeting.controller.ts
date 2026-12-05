@@ -12,7 +12,7 @@ const id = (res: Response) => Number((res.locals.params as { id: number }).id);
 export const list = async (req: Request, res: Response) => void res.json(await service.listMeetings(user(req), res.locals.query as any));
 export const get = async (req: Request, res: Response) => void res.json(await service.getMeeting(user(req), id(res)));
 export const join = async (req: Request, res: Response) => void res.json(await service.joinMeeting(user(req), id(res)));
-export const syncRecording = async (req: Request, res: Response) => void res.json(await service.syncRecording(user(req), id(res)));
+export const syncRecording =async (req: Request, res: Response) => void res.json(await service.syncRecording(user(req), id(res)));
 
 export async function webhook(req: Request, res: Response) {
   if (!streamEnabled()) return void res.status(503).json({ error: "Stream not configured" });
@@ -42,13 +42,20 @@ export async function webhook(req: Request, res: Response) {
   } else if (event.type === "call.recording_stopped") {
     await repo.updateRecording(meeting.id, { recording_status: "processing", recording_ended_at: new Date().toISOString().slice(0, 19).replace("T", " ") });
   } else if (event.type === "call.recording_ready") {
-    await repo.updateRecording(meeting.id, {
-      recording_status: "ready",
-      recording_url: event.call_recording?.url ?? null,
-      recording_filename: event.call_recording?.filename ?? null,
-      // The 7-day keep window starts when the recording ends.
-      recording_ended_at: service.toSqlUtc(event.call_recording?.end_time) ?? meeting.recording_ended_at ?? service.toSqlUtc(new Date()),
+    // A meeting can have several parts (one per call session): the meeting keeps the longest as its recording.
+    // If Stream can't be asked right now, this part's own details stand in until the next sync.
+    const done = await service.refreshMainRecording(meeting).catch((err) => {
+      logger.warn({ err, meetingId: meeting.id }, "Picking the main recording failed");
+      return false;
     });
+    if (!done) {
+      await repo.updateRecording(meeting.id, {
+        recording_status: "ready",
+        recording_url: event.call_recording?.url ?? null,
+        recording_filename: event.call_recording?.filename ?? null,
+        recording_ended_at: service.toSqlUtc(event.call_recording?.end_time) ?? meeting.recording_ended_at ?? service.toSqlUtc(new Date()),
+      });
+    }
   } else if (event.type === "call.recording_failed") {
     await repo.updateRecording(meeting.id, { recording_status: "failed" });
   }

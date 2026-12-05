@@ -41,7 +41,13 @@ export async function configureStreamCallTypes() {
   if (!streamEnabled()) return;
   const client = getStreamClient();
   const settings = {
-    recording: { mode: "available" as const, audio_only: false, quality: "1080p" as const },
+    // Every meeting is recorded automatically (the room has no record button), as the live call type already is.
+    recording: { mode: "auto-on" as const, audio_only: false, quality: "1080p" as const },
+    // Camera sent by each person. 1280×720 at 1.5 Mbps (Stream's default) made phones hot: the phone encodes that
+    // plus smaller simulcast copies for the whole call. 640×480 looked too soft in the main tile, so 960×540 at
+    // 1.2 Mbps: visibly sharper, still about half of 720p's encoding work. Screen sharing has its own settings and is
+    // not affected.
+    video: { enabled: true, camera_default_on: true, camera_facing: "front" as const, target_resolution: { width: 960, height: 540, bitrate: 1_200_000 } },
   };
   await withRetry(() => client.video.updateCallType({ name: "default", settings }), "updateCallType(default)");
   logger.info("Stream default call type configured");
@@ -81,6 +87,11 @@ export async function getCallRecordings(callId: string) {
   const call = client.video.call("default", callId);
   const { recordings } = await call.listRecordings();
   return recordings ?? [];
+}
+
+/** End the call for everyone in it; Stream stops the recording and sends call.ended. */
+export async function endMeetingCall(callId: string) {
+  await getStreamClient().video.call("default", callId).end();
 }
 
 /** Delete one recording file from Stream's storage (the session id and filename come from listRecordings). */

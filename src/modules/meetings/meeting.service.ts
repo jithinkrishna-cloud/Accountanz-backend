@@ -8,7 +8,7 @@ import { recordAudit } from "../audit/audit.service.js";
 import * as commRepo from "../communication/communication.repository.js";
 import type { MeetingListQuery } from "../communication/communication.validation.js";
 import * as repo from "./meeting.repository.js";
-import { configureStreamCallTypes, deleteCallRecording, ensureMeetingCall, generateStreamUserToken, getCallRecordings, setCallMemberRole, streamEnabled, upsertStreamUsers, type CallRole } from "./stream/stream.service.js";
+import { configureStreamCallTypes, deleteCallRecording, endMeetingCall, ensureMeetingCall, generateStreamUserToken, getCallRecordings, setCallMemberRole, streamEnabled, upsertStreamUsers, type CallRole } from "./stream/stream.service.js";
 import { logger } from "../../utils/logger.js";
 import { notifyMeetingLinkReady } from "../notifications/notification.service.js";
 import { pushEnabled, pushToUsers } from "../push/push.service.js";
@@ -32,11 +32,19 @@ async function requireMeeting(actor: import("../../types/auth.types.js").AuthUse
   return meeting;
 }
 
+/**
+ * A meeting may run this long past its scheduled end. Then the call is ended for everyone (which also stops the
+ * recording), and joining closes at the same moment, so nobody can restart it.
+ */
+export const MEETING_OVERRUN_MINUTES = 15;
+
+const utcMs = (sql: string) => new Date(`${sql.replace(" ", "T")}Z`).getTime();
+/** When the call is closed: the scheduled end plus the overrun. */
+const closesAt = (meeting: { ends_at: string }) => new Date(utcMs(meeting.ends_at) + MEETING_OVERRUN_MINUTES * 60_000);
+
 function canJoinNow(meeting: { starts_at: string; ends_at: string }) {
   const now = Date.now();
-  const start = new Date(`${meeting.starts_at.replace(" ", "T")}Z`).getTime();
-  const end = new Date(`${meeting.ends_at.replace(" ", "T")}Z`).getTime();
-  return now >= start - 10 * 60_000 && now <= end + 30 * 60_000;
+  return now >= utcMs(meeting.starts_at) - 10 * 60_000 && now < closesAt(meeting).getTime();
 }
 
 /** Staff moderate the call (Stream "host"); clients just take part ("call_member"). Unknown → the safer member role. */
@@ -84,7 +92,7 @@ export async function getMeeting(actor: import("../../types/auth.types.js").Auth
 
 export async function joinMeeting(actor: import("../../types/auth.types.js").AuthUser, id: number) {
   const meeting = await requireMeeting(actor, id);
-  if (!canJoinNow(meeting)) throw AppError.conflict("This meeting can be joined 10 minutes before start until 30 minutes after end");
+  if (!canJoinNow(meeting)) throw AppError.conflict(`This meeting can be joined from 10 minutes before the start until ${MEETING_OVERRUN_MINUTES} minutes after the end`);
   const streamMeeting = await ensureStreamForMeeting(meeting.id);
   const callId = streamMeeting.stream_call_id;
   if (!callId) throw new AppError("UNAVAILABLE", "Meeting video room is unavailable");
@@ -92,7 +100,7 @@ export async function joinMeeting(actor: import("../../types/auth.types.js").Aut
   await upsertStreamUsers([{ id: actor.id, name: actor.fullName }]);
   await setCallMemberRole(callId, actor.id, callRoleFor(actor.role));
   const token = generateStreamUserToken(actor.id);
-  const apiKey = env.STREAM_API_KEY ?? env.NEXT_PUBLIC_STREAM_API_KEY; if(!apiKey) throw new AppError("UNAVAILABLE","Video meetings are not configured"); return { callId, token, apiKey, meeting: streamMeeting };
+  const apiKey = env.STREAM_API_KEY ?? env.NEXT_PUBLIC_STREAM_API_KEY; if(!apiKey) throw new AppError("UNAVAILABLE","Video meetings are not configured"); return { callId, token, apiKey, meeting: streamMeeting, closes_at: closesAt(streamMeeting).toISOString() };
 }
 
 /**
@@ -123,25 +131,68 @@ export const toSqlUtc = (v: unknown) => {
   return ms == null ? null : new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 };
 
-/** Pull the latest recording from Stream (a fresh, signed download link). Staff only: clients never see recordings. */
+/**
+ * Point the meeting at its main recording: the longest file Stream holds for the call. A call that everyone left and
+ * rejoined is a new Stream session with its own file, so one meeting can leave a short stray part (say 4 minutes of one
+ * person waiting) next to the real meeting; staff see only the main one. The keep window still runs from the end of the
+ * last part, so no file outlives its 7 days. Returns false when Stream has no finished file yet.
+ */
+export async function refreshMainRecording(meeting: { id: number; stream_call_id: string | null; recording_ended_at: string | null }) {
+  if (!meeting.stream_call_id) return false;
+  const parts = (await getCallRecordings(meeting.stream_call_id))
+    .map((r: any) => ({ url: r.url as string | undefined, filename: (r.filename as string | undefined) ?? null, start: toMs(r.start_time), end: toMs(r.end_time) }))
+    .filter((r) => r.url);
+  if (!parts.length) return false;
+  const length = (r: (typeof parts)[number]) => (r.start != null && r.end != null ? r.end - r.start : 0);
+  const main = parts.reduce((a, b) => (length(b) > length(a) ? b : a));
+  const lastEnd = Math.max(...parts.map((r) => r.end ?? 0));
+  await repo.updateRecording(meeting.id, {
+    recording_status: "ready",
+    recording_url: main.url!,
+    recording_filename: main.filename,
+    recording_started_at: toSqlUtc(main.start),
+    recording_ended_at: (lastEnd ? toSqlUtc(lastEnd) : null) ?? meeting.recording_ended_at ?? toSqlUtc(new Date()),
+  });
+  return true;
+}
+
+/** Sync: pull the main recording from Stream again (also renews its signed link). Staff only: clients never see recordings. */
 export async function syncRecording(actor: import("../../types/auth.types.js").AuthUser, id: number) {
   if ((CLIENT_ROLES as readonly string[]).includes(actor.role)) throw AppError.forbidden();
   const meeting = await requireMeeting(actor, id);
   if (!meeting.stream_call_id) throw AppError.notFound("Meeting recording");
-  const recordings = await getCallRecordings(meeting.stream_call_id);
-  const at = (r: any) => toMs(r.start_time ?? r.end_time) ?? 0;
-  const latest = [...recordings].sort((a: any, b: any) => at(b) - at(a))[0] as any;
-  if (latest?.url) {
-    await repo.updateRecording(meeting.id, {
-      recording_status: "ready",
-      recording_url: latest.url,
-      recording_filename: latest.filename ?? null,
-      recording_started_at: toSqlUtc(latest.start_time) ?? meeting.recording_started_at,
-      recording_ended_at: toSqlUtc(latest.end_time) ?? meeting.recording_ended_at ?? toSqlUtc(new Date()),
-    });
-  }
+  await refreshMainRecording(meeting);
   await recordAudit(actor, { action: "Meeting recording synced", entityType: "Meeting", entityId: meeting.id, clientId: meeting.client_id });
   return repo.findMeeting(id);
+}
+
+// ── Overrun job: a call still running MEETING_OVERRUN_MINUTES after its scheduled end is ended for everyone ──
+
+const OVERRUN_EVERY_MS = 60_000;
+let overrunRunning = false;
+
+export async function endOverrunCalls() {
+  if (overrunRunning || !streamEnabled()) return 0;
+  overrunRunning = true;
+  let ended = 0;
+  try {
+    for (const m of await repo.overrunLiveMeetings(MEETING_OVERRUN_MINUTES, 20)) {
+      try {
+        await endMeetingCall(m.stream_call_id);
+        // The call.ended webhook marks this too; marking now keeps the next pass from ending it again.
+        await repo.markLiveEnded(m.id, null);
+        ended += 1;
+      } catch (err) {
+        logger.warn({ err, meetingId: m.id }, "Ending an overrunning meeting call failed; will retry");
+      }
+    }
+    if (ended) logger.info({ count: ended }, "Overrunning meeting calls ended");
+  } catch (err) {
+    logger.error({ err }, "Overrun pass failed");
+  } finally {
+    overrunRunning = false;
+  }
+  return ended;
 }
 
 // ── Room job: every meeting without its own link gets an Accountanz video (Stream) room link ──
@@ -275,6 +326,7 @@ export function registerMeetingJobs(runner: JobRunner) {
     return;
   }
   runner.recurring("meeting-rooms", { everySeconds: ROOM_EVERY_MS / 1000, run: () => provisionMissingRooms() });
+  runner.recurring("meeting-overrun", { everySeconds: OVERRUN_EVERY_MS / 1000, leaseSeconds: 120, run: () => endOverrunCalls() });
   runner.recurring("meeting-recordings-purge", { everySeconds: PURGE_EVERY_MS / 1000, leaseSeconds: 30 * 60, run: () => purgeExpiredRecordings() });
 }
 

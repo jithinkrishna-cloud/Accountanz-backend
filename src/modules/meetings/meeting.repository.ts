@@ -182,6 +182,19 @@ export const meetingsWithExpiredRecordings = (days: number, limit: number) =>
     [days, limit],
   );
 
+/**
+ * Video calls still live more than `overrunMinutes` past their scheduled end. Only meetings that ended within the last
+ * 6 hours: an older "live" flag is a missed webhook, not a running call.
+ */
+export const overrunLiveMeetings = (overrunMinutes: number, limit: number) =>
+  query<{ id: number; stream_call_id: string }>(
+    `SELECT id, stream_call_id FROM meetings
+      WHERE stream_call_id IS NOT NULL AND live_session_id IS NOT NULL AND live_ended_at IS NULL
+        AND ends_at < UTC_TIMESTAMP() - INTERVAL ? MINUTE AND ends_at > UTC_TIMESTAMP() - INTERVAL 6 HOUR
+      ORDER BY ends_at LIMIT ?`,
+    [overrunMinutes, limit],
+  );
+
 export const markRecordingDeleted = (meetingId: number) =>
   execute(`UPDATE meetings SET recording_status = 'deleted', recording_url = NULL WHERE id = ?`, [meetingId]);
 
