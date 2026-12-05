@@ -1,10 +1,10 @@
 import type { Request, Response } from "express";
 import type { IdParam } from "../../middleware/validate.js";
 import * as service from "./workspace.service.js";
-import type { ChecklistQuery, ClosingParams, ReadinessInput } from "./workspace.validation.js";
+import type { ChecklistQuery, ClientFilterQuery, ClosingParams, ReadinessInput } from "./workspace.validation.js";
 
-export const dashboard = async (req: Request, res: Response) => void res.json(await service.dashboard(req.user!));
-export const plate = async (req: Request, res: Response) => void res.json({ items: await service.myPlate(req.user!) });
+export const dashboard = async (req: Request, res: Response) => void res.json(await service.dashboard(req.user!, (res.locals.query as ClientFilterQuery).client_id));
+export const plate = async (req: Request, res: Response) => void res.json({ items: await service.myPlate(req.user!, (res.locals.query as ClientFilterQuery).client_id) });
 export const clients = async (req: Request, res: Response) => void res.json({ items: await service.myClients(req.user!) });
 export const clientOptions = async (req: Request, res: Response) => void res.json({ items: await service.clientOptions(req.user!) });
 export const client = async (req: Request, res: Response) => void res.json(await service.clientOverview(req.user!, (res.locals.params as IdParam).id));

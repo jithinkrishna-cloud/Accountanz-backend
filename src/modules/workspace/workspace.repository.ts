@@ -11,7 +11,11 @@ import type { MyClientRow, PlateRow, WorkspaceTask } from "./workspace.types.js"
 const OPEN_TASK = "t.status <> 'approved'";
 const OVERDUE = "(t.due_date < CURDATE() AND t.status IN ('todo', 'in_progress', 'returned'))";
 
-export async function taskCounts(userId: number) {
+/** `clientId` narrows to one client (the team portal's selected client); omitted means all of them. */
+const oneClient = (col: string, clientId?: number) => (clientId ? { sql: ` AND ${col} = ?`, params: [clientId] } : { sql: "", params: [] as number[] });
+
+export async function taskCounts(userId: number, clientId?: number) {
+  const c = oneClient("t.client_id", clientId);
   return (await queryOne<{ assigned: number; overdue: number; returned: number; to_review: number; due_week: number; due_today: number }>(
     `SELECT
        SUM(t.assignee_id = ? AND ${OPEN_TASK} AND t.status <> 'submitted') AS assigned,
@@ -20,20 +24,22 @@ export async function taskCounts(userId: number) {
        SUM(t.reviewer_id = ? AND t.status = 'submitted') AS to_review,
        SUM(t.assignee_id = ? AND t.status IN ('todo', 'in_progress', 'returned') AND t.due_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 7 DAY) AS due_week,
        SUM(t.assignee_id = ? AND t.status IN ('todo', 'in_progress', 'returned') AND t.due_date = CURDATE()) AS due_today
-     FROM tasks t WHERE t.assignee_id = ? OR t.reviewer_id = ?`,
-    [userId, userId, userId, userId, userId, userId, userId, userId],
+     FROM tasks t WHERE (t.assignee_id = ? OR t.reviewer_id = ?)${c.sql}`,
+    [userId, userId, userId, userId, userId, userId, userId, userId, ...c.params],
   ))!;
 }
 
 /** My open work, most urgent first: overdue, then by due date. */
-export const myOpenTasks = (userId: number, limit: number) =>
-  query<WorkspaceTask>(
+export const myOpenTasks = (userId: number, limit: number, clientId?: number) => {
+  const c = oneClient("t.client_id", clientId);
+  return query<WorkspaceTask>(
     `SELECT t.id, t.title, t.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, t.period, t.status, t.due_date, ${OVERDUE} AS overdue
        FROM tasks t JOIN clients c ON c.id = t.client_id
-      WHERE (t.assignee_id = ? AND t.status IN ('todo', 'in_progress', 'returned')) OR (t.reviewer_id = ? AND t.status = 'submitted')
+      WHERE ((t.assignee_id = ? AND t.status IN ('todo', 'in_progress', 'returned')) OR (t.reviewer_id = ? AND t.status = 'submitted'))${c.sql}
       ORDER BY ${OVERDUE} DESC, t.due_date IS NULL, t.due_date, t.id LIMIT ?`,
-    [userId, userId, limit],
+    [userId, userId, ...c.params, limit],
   );
+};
 
 export async function clientActivity(scope: Scope) {
   return (await queryOne<{ open_requests: number; pending_approvals: number; awaiting_reply: number; draft_reports: number }>(
@@ -128,7 +134,8 @@ const dueState = (col: string, open: string) =>
  * do or must review (on clients they can still work on), and open Workspace items assigned to them in spaces they
  * still belong to. Read-only; each row carries what's needed to open the original record.
  */
-export async function myPlate(userId: number, scope: Scope): Promise<PlateRow[]> {
+export async function myPlate(userId: number, scope: Scope, clientId?: number): Promise<PlateRow[]> {
+  const c = oneClient("wc.id", clientId);
   const [tasks, items] = await Promise.all([
     query<PlateRow>(
       `SELECT 'accounting' AS kind, t.id, t.title, COALESCE(c.trade_name, c.legal_name) AS context, t.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, NULL AS space_key, NULL AS item_key,
@@ -150,8 +157,8 @@ export async function myPlate(userId: number, scope: Scope): Promise<PlateRow[]>
          -- The client the item is about (its own, or its space's), so the plate can be filtered by client.
          LEFT JOIN clients wc ON wc.id = COALESCE(i.client_id, s.client_id)
         WHERE i.assignee_id = ? AND st.category <> 'done' AND s.archived_at IS NULL
-          AND EXISTS (SELECT 1 FROM project_space_members m WHERE m.space_id = s.id AND m.user_id = ? AND ${countedMembershipSql("m", "s")})`,
-      [userId, userId],
+          AND EXISTS (SELECT 1 FROM project_space_members m WHERE m.space_id = s.id AND m.user_id = ? AND ${countedMembershipSql("m", "s")})${c.sql}`,
+      [userId, userId, ...c.params],
     ),
   ]);
   return [...tasks, ...items];
