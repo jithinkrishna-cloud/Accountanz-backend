@@ -4,12 +4,6 @@ import type { UserStatus } from "../users/user.types.js";
 export const STAFF_TYPES = ["accountant", "employee"] as const;
 export type StaffType = (typeof STAFF_TYPES)[number];
 
-/** Which portal roles each kind of staff may hold. */
-export const ROLES_BY_STAFF_TYPE = {
-  accountant: ["bookkeeper", "finance_manager", "cfo"],
-  employee: ["ops_admin"],
-} as const satisfies Record<StaffType, readonly PortalRole[]>;
-
 export const VERIFICATION_STATUSES = ["pending", "verified", "rejected"] as const;
 
 export interface StaffRow {
@@ -18,6 +12,9 @@ export interface StaffRow {
   full_name: string;
   phone: string | null;
   portal_role: PortalRole;
+  /** The staff role (Admin → Settings → Roles) and its name. */
+  staff_role_id: number;
+  role_name: string;
   status: UserStatus;
   staff_type: StaffType;
   hourly_rate: number | null;

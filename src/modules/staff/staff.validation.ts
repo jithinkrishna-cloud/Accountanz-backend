@@ -3,7 +3,8 @@ import { listQuerySchema } from "../../utils/pagination.js";
 import { ifscSchema, optionalText } from "../../utils/zod-helpers.js";
 import { STAFF_TYPES, VERIFICATION_STATUSES } from "./staff.types.js";
 
-const staffRole = z.enum(["bookkeeper", "finance_manager", "cfo", "ops_admin"]);
+/** A staff role (Admin → Settings → Roles); the server sets portal_role from its access level. */
+const staffRoleId = z.coerce.number("Choose a role").int().positive("Choose a role");
 
 export const staffListQuerySchema = listQuerySchema.extend({
   type: z.enum(STAFF_TYPES),
@@ -14,14 +15,14 @@ export const inviteStaffSchema = z.object({
   full_name: z.string().trim().min(2, "Enter the full name").max(150),
   email: z.email("Enter a valid email address").max(255).transform((v) => v.trim().toLowerCase()),
   phone: optionalText(30),
-  portal_role: staffRole,
+  staff_role_id: staffRoleId,
 });
 
 export const updateStaffSchema = z
   .object({
     full_name: z.string().trim().min(2).max(150),
     phone: optionalText(30),
-    portal_role: staffRole,
+    staff_role_id: staffRoleId,
     status: z.enum(["active", "disabled"]),
     hourly_rate: z.coerce.number().min(0).max(100000).nullable(),
     expertise: z.array(z.string().trim().min(1).max(60)).max(20),

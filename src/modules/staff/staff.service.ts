@@ -5,7 +5,6 @@ import { AppError } from "../../utils/app-error.js";
 import type { Paged } from "../../utils/pagination.js";
 import { inviteEmail } from "../../emails/templates.js";
 import { sha256 } from "../../utils/crypto.js";
-import { humanize } from "../../utils/format.js";
 import { sendMail } from "../../utils/mailer.js";
 import { recordAudit } from "../audit/audit.service.js";
 import { endAllForUser } from "../assignments/assignment.service.js";
@@ -17,7 +16,9 @@ import { notifyTaskAssigned } from "../notifications/notification.service.js";
 import { assertCanTakeOver, handOverWork, workHeldBy } from "./staff.handover.js";
 import { cancelOpenLeaveFor, moveCoverDuty } from "./staff.leave.js";
 import * as repo from "./staff.repository.js";
-import { ROLES_BY_STAFF_TYPE, type StaffRow, type StaffType, type StaffView } from "./staff.types.js";
+import { findRole } from "../staff-roles/staff-role.repository.js";
+import { LEVEL_TO_PORTAL_ROLE, levelFitsStaffType } from "../staff-roles/staff-role.types.js";
+import type { StaffRow, StaffType, StaffView } from "./staff.types.js";
 import type { InviteStaffInput, StaffListQuery, UpdateStaffInput } from "./staff.validation.js";
 
 /** Masks the account number to its last four digits. */
@@ -25,10 +26,13 @@ export function toStaffView({ bank_account_number, ...rest }: StaffRow): StaffVi
   return { ...rest, bank_account_last4: bank_account_number ? bank_account_number.slice(-4) : null };
 }
 
-function assertRoleFits(staffType: StaffType, role: string) {
-  if (!(ROLES_BY_STAFF_TYPE[staffType] as readonly string[]).includes(role)) {
-    throw new AppError("VALIDATION_ERROR", `The ${role} role is not available for ${staffType}s`);
-  }
+/** The chosen role, if it suits this kind of staff; returns it with the portal role its access level stands for. */
+async function roleFor(staffType: StaffType, roleId: number) {
+  const role = await findRole(roleId);
+  const bad = (msg: string) => new AppError("VALIDATION_ERROR", msg, { fieldErrors: { staff_role_id: [msg] } });
+  if (!role) throw bad("Choose a role");
+  if (role.is_system || !levelFitsStaffType(role.access_level, staffType)) throw bad(`The ${role.name} role is not available for ${staffType}s`);
+  return { ...role, portal_role: LEVEL_TO_PORTAL_ROLE[role.access_level] };
 }
 
 export async function listStaff(q: StaffListQuery): Promise<Paged<StaffView>> {
@@ -47,22 +51,23 @@ export async function getStaff(userId: number) {
  * Access to client records still comes only from assignments.
  */
 export async function inviteStaff(actor: AuthUser, input: InviteStaffInput) {
-  assertRoleFits(input.staff_type, input.portal_role);
+  const role = await roleFor(input.staff_type, input.staff_role_id);
   if (await findUserByEmail(input.email)) throw AppError.conflict("Someone with this email already has an account");
 
   const { userId, token } = await withTransaction(async (conn) => {
     const id = await insertUser(
-      { email: input.email, fullName: input.full_name, phone: input.phone, role: input.portal_role, passwordHash: null, status: "invited" },
+      { email: input.email, fullName: input.full_name, phone: input.phone, role: role.portal_role, passwordHash: null, status: "invited" },
       conn,
     );
+    await repo.updateStaff(id, { staff_role_id: role.id }, conn);
     await repo.insertStaffProfile(id, input.staff_type, conn);
     const t = await issueUserToken(id, "invite", conn);
-    await recordAudit(actor, { action: "Person invited", entityType: "User", entityId: id, details: `${input.email} as ${input.portal_role}` }, conn);
+    await recordAudit(actor, { action: "Person invited", entityType: "User", entityId: id, details: `${input.email} as ${role.name}` }, conn);
     return { userId: id, token: t };
   });
 
   const inviteUrl = inviteLink(token);
-  const emailed = await sendInviteMail(actor, { userId, email: input.email, name: input.full_name, role: input.portal_role }, token);
+  const emailed = await sendInviteMail(actor, { userId, email: input.email, name: input.full_name, roleName: role.name }, token);
   return { ...(await getStaff(userId)), invite_url: inviteUrl, email_sent: emailed };
 }
 
@@ -70,8 +75,8 @@ const INVITE_VALID_DAYS = 7;
 const inviteLink = (token: string) => `${env.APP_URL}/accept-invite?token=${token}`;
 
 /** One e-mail per issued link (the idempotency key is derived from the token). Returns whether it was sent. */
-async function sendInviteMail(actor: AuthUser, person: { userId: number; email: string; name: string; role: string }, token: string) {
-  const content = inviteEmail({ inviteeName: person.name, inviterName: actor.fullName, roleLabel: humanize(person.role), url: inviteLink(token), validDays: INVITE_VALID_DAYS });
+async function sendInviteMail(actor: AuthUser, person: { userId: number; email: string; name: string; roleName: string }, token: string) {
+  const content = inviteEmail({ inviteeName: person.name, inviterName: actor.fullName, roleLabel: person.roleName, url: inviteLink(token), validDays: INVITE_VALID_DAYS });
   const result = await sendMail({ to: person.email, ...content, idempotencyKey: `invite/${person.userId}/${sha256(token).slice(0, 16)}` });
   return result.sent;
 }
@@ -89,7 +94,7 @@ export async function resendInvite(actor: AuthUser, userId: number) {
     await recordAudit(actor, { action: "Invite link issued", entityType: "User", entityId: userId, details: staff.email }, conn);
     return t;
   });
-  const emailed = await sendInviteMail(actor, { userId, email: staff.email, name: staff.full_name, role: staff.portal_role }, token);
+  const emailed = await sendInviteMail(actor, { userId, email: staff.email, name: staff.full_name, roleName: staff.role_name }, token);
   return { invite_url: inviteLink(token), expires_in_days: INVITE_VALID_DAYS, email_sent: emailed };
 }
 
@@ -116,10 +121,11 @@ export async function deleteStaff(actor: AuthUser, userId: number) {
 export async function updateStaff(actor: AuthUser, userId: number, { handover_to: handoverTo, ...input }: UpdateStaffInput) {
   const before = await repo.findStaffById(userId);
   if (!before) throw AppError.notFound("Person");
-  if (input.portal_role) assertRoleFits(before.staff_type, input.portal_role);
-  if (userId === actor.id && (input.status === "disabled" || (input.portal_role && input.portal_role !== actor.role))) {
+  const roleChanged = input.staff_role_id !== undefined && input.staff_role_id !== before.staff_role_id;
+  if (userId === actor.id && (input.status === "disabled" || roleChanged)) {
     throw AppError.forbidden("You can't disable your own account or change your own role");
   }
+  const role = roleChanged ? await roleFor(before.staff_type, input.staff_role_id!) : null;
   if (input.status === "active" && before.status === "invited") {
     throw new AppError("VALIDATION_ERROR", "This person hasn't accepted their invite yet");
   }
@@ -127,7 +133,9 @@ export async function updateStaff(actor: AuthUser, userId: number, { handover_to
   // Forms send the whole record; only persist and audit what actually differs.
   const changes = Object.fromEntries(
     Object.entries(input).filter(([k, v]) => JSON.stringify(v ?? null) !== JSON.stringify(before[k as keyof StaffRow] ?? null)),
-  ) as UpdateStaffInput;
+  ) as UpdateStaffInput & { portal_role?: StaffRow["portal_role"] };
+  // The access level decides what they can do: the portal role always follows the role.
+  if (role) changes.portal_role = role.portal_role;
   if (Object.keys(changes).length === 0) return { ...toStaffView(before), ended_assignments: 0 };
 
   const rejected = changes.verification_status === "rejected";
@@ -163,7 +171,7 @@ export async function updateStaff(actor: AuthUser, userId: number, { handover_to
     await repo.updateStaff(userId, changes, conn);
     // Disabling or rejecting someone signs them out everywhere straight away.
     if (changes.status === "disabled" || rejected) await revokeAllRefreshTokens(userId, conn);
-    const changed = [...new Set(Object.keys(changes).map((k) => (k.startsWith("bank_") ? "bank details" : k.replaceAll("_", " "))))].join(", ");
+    const changed = [...new Set(Object.keys(changes).map((k) => (k.startsWith("bank_") ? "bank details" : k === "staff_role_id" || k === "portal_role" ? `role (${role?.name})` : k.replaceAll("_", " "))))].join(", ");
     await recordAudit(actor, { action: "Person updated", entityType: "User", entityId: userId, details: `${before.email}: ${changed}` }, conn);
     // Groups only list people who can still be assigned.
     if (changes.status === "disabled" || rejected) await removeFromAllGroups(actor, userId, `${before.full_name}, ${rejected ? "verification rejected" : "account disabled"}`, conn);

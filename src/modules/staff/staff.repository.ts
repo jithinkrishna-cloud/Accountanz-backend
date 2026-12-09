@@ -2,7 +2,9 @@ import type { PoolConnection } from "mysql2/promise";
 import { activeAssignmentSql } from "../access/client-access.js";
 import { execute, pool, query, queryOne, type Param } from "../../database/connection.js";
 import { offsetOf, type Paged } from "../../utils/pagination.js";
+import type { PortalRole } from "../../types/auth.types.js";
 import type { StaffRow, StaffType } from "./staff.types.js";
+import { effectiveRoleIdSql } from "../staff-roles/staff-role.types.js";
 import type { StaffListQuery, UpdateStaffInput } from "./staff.validation.js";
 
 type Db = PoolConnection | typeof pool;
@@ -32,7 +34,7 @@ export async function deleteUser(userId: number, db: PoolConnection) {
 }
 
 const SELECT = `
-  SELECT u.id AS user_id, u.email, u.full_name, u.phone, u.portal_role, u.status,
+  SELECT u.id AS user_id, u.email, u.full_name, u.phone, u.portal_role, sr.id AS staff_role_id, sr.name AS role_name, u.status,
          sp.staff_type, sp.hourly_rate, sp.expertise, sp.experience_years, sp.verification_status,
          sp.bank_account_name, sp.bank_account_number, sp.bank_ifsc,
          (SELECT COUNT(DISTINCT a.client_id) FROM assignments a
@@ -40,7 +42,8 @@ const SELECT = `
          (SELECT DATE_FORMAT(l.end_date, '%Y-%m-%d') FROM staff_leaves l
            WHERE l.user_id = u.id AND l.cancelled_at IS NULL AND CURDATE() BETWEEN l.start_date AND l.end_date LIMIT 1) AS on_leave_until,
          (SELECT COUNT(*) FROM staff_qualifications q WHERE q.user_id = u.id AND q.status = 'pending') AS pending_qualifications
-    FROM users u JOIN staff_profiles sp ON sp.user_id = u.id`;
+    FROM users u JOIN staff_profiles sp ON sp.user_id = u.id
+    LEFT JOIN staff_roles sr ON sr.id = ${effectiveRoleIdSql("u")}`;
 
 export async function listStaff(q: StaffListQuery): Promise<Paged<StaffRow>> {
   const where = ["sp.staff_type = ?"];
@@ -65,10 +68,10 @@ export async function insertStaffProfile(userId: number, staffType: StaffType, d
   await execute(`INSERT INTO staff_profiles (user_id, staff_type) VALUES (?, ?)`, [userId, staffType], db);
 }
 
-const USER_FIELDS = ["full_name", "phone", "portal_role", "status"] as const;
+const USER_FIELDS = ["full_name", "phone", "portal_role", "staff_role_id", "status"] as const;
 const PROFILE_FIELDS = ["hourly_rate", "expertise", "experience_years", "verification_status", "bank_account_name", "bank_account_number", "bank_ifsc"] as const;
 
-export async function updateStaff(userId: number, input: UpdateStaffInput, db: Db) {
+export async function updateStaff(userId: number, input: Omit<UpdateStaffInput, "handover_to"> & { portal_role?: PortalRole }, db: Db) {
   const userKeys = USER_FIELDS.filter((k) => k in input);
   if (userKeys.length) {
     await execute(
