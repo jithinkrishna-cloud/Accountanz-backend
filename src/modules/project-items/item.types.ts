@@ -30,6 +30,9 @@ export interface ItemRow {
   sprint_name: string | null;
   client_id: number | null;
   client_name: string | null;
+  /** Set when the item tracks an accounting task or a compliance filing (the source of truth); both null for manual items. */
+  source_task_id: number | null;
+  source_filing_id: number | null;
   story_points: number | null;
   /** Original estimate and total logged work, in minutes (shown as 1d 4h; 1d = 8h). */
   original_estimate_minutes: number | null;

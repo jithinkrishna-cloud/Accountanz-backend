@@ -11,6 +11,7 @@ import { SET_FIELDS, type Module } from "./workflow.catalog.js";
 import { fill, placeholderValues, recordPath, type RecordContext, type Recipient } from "./workflow.context.js";
 import { builtinRecipientIds, resolveRecipients, type RunEvent, type Skipped } from "./workflow.recipients.js";
 import type { Action, MessageAction, SetFieldAction } from "./workflow.validation.js";
+import { mirrorTask } from "../project-items/item.sources.js";
 
 export interface ActionOutcome {
   status: "done" | "skipped" | "failed";
@@ -161,6 +162,7 @@ async function setField(a: SetFieldAction, ctx: RecordContext, run: RunInfo): Pr
     const guard = isTask ? `status NOT IN ('approved', 'submitted')` : `status = 'open'`;
     const res = await execute(`UPDATE ${table} SET ${column} = ? WHERE id = ? AND ${column} <=> ? AND ${guard}`, [target, ctx.id, expected], conn);
     if (res.affectedRows !== 1) return false;
+    if (isTask) await mirrorTask(ctx.id, conn);
     await recordAudit(
       null,
       {

@@ -7,6 +7,8 @@ import { deleteFile, openFile, saveFile } from "../../utils/file-storage.js";
 import { requireLinkableClient } from "../access/client-access.js";
 import type { SpaceContext } from "../projects/project.types.js";
 import * as repo from "./item.repository.js";
+import { applySourceFields, applySourceStatus, isLinked } from "./item.source-actions.js";
+import { itemSource } from "./item.sources.js";
 import { MAX_ATTACHMENTS, type ItemDetail } from "./item.types.js";
 import type { CreateItemInput, ListItemsQuery, MoveItemInput, UpdateItemInput, WorklogInput } from "./item.validation.js";
 
@@ -62,8 +64,9 @@ export const listItems = (space: SpaceContext, q: ListItemsQuery) => repo.listIt
 
 export async function getItem(space: SpaceContext, number: number) {
   const item = await requireItem(space, number);
-  const [subtasks, attachments] = await Promise.all([repo.listSubtasks(item.id), repo.listAttachments(item.id)]);
-  return { ...item, subtasks, attachments };
+  // `source`: the accounting task or filing this item tracks (its own page still checks access to open it).
+  const [subtasks, attachments, source] = await Promise.all([repo.listSubtasks(item.id), repo.listAttachments(item.id), itemSource(item)]);
+  return { ...item, subtasks, attachments, source };
 }
 
 export async function createItem(actor: AuthUser, space: SpaceContext, input: CreateItemInput) {
@@ -113,7 +116,10 @@ export async function createItem(actor: AuthUser, space: SpaceContext, input: Cr
 
 const display = (v: unknown) => (v === null || v === undefined || v === "" ? null : String(v));
 
-export async function updateItem(actor: AuthUser, space: SpaceContext, number: number, input: UpdateItemInput) {
+export async function updateItem(actor: AuthUser, space: SpaceContext, number: number, rawInput: UpdateItemInput) {
+  // A linked item's task/filing fields change on the task or filing first (with its rules); the board keeps the rest.
+  const current = await requireItem(space, number);
+  const input = isLinked(current) ? await applySourceFields(actor, space, current, rawInput) : rawInput;
   await withTransaction(async (conn) => {
     const item = await requireItem(space, number, conn);
     const sets: Record<string, string | number | null> = {};
@@ -180,6 +186,10 @@ export async function updateItem(actor: AuthUser, space: SpaceContext, number: n
 
 /** Drag and drop: new status and/or sprint, placed between two neighbours (by item number). */
 export async function moveItem(actor: AuthUser, space: SpaceContext, number: number, input: MoveItemInput) {
+  // Dropping a linked card on another column asks the task or filing to move (start, submit, reopen); a move its
+  // rules don't allow (approve, file) is refused, and the card goes back.
+  const current = await requireItem(space, number);
+  if (isLinked(current) && input.status_id !== undefined && input.status_id !== current.status_id) await applySourceStatus(actor, space, current, input.status_id);
   await withTransaction(async (conn) => {
     const item = await requireItem(space, number, conn);
     const prev = input.prev_number ? await repo.findItemRef(space.id, input.prev_number, conn) : null;
@@ -210,6 +220,7 @@ export async function moveItem(actor: AuthUser, space: SpaceContext, number: num
 export async function deleteItem(actor: AuthUser, space: SpaceContext, number: number) {
   const keys = await withTransaction(async (conn) => {
     const item = await requireItem(space, number, conn);
+    if (isLinked(item)) throw AppError.conflict(`This item tracks ${item.source_task_id ? "an accounting task" : "a compliance filing"}, so it stays while that work exists.`);
     if (space.role !== "admin" && item.reporter_id !== actor.id) throw AppError.forbidden("Only the reporter or a space Administrator can delete this item");
     const files = await repo.attachmentKeysForItemTree(item.id, conn);
     await repo.deleteItem(item.id, conn);

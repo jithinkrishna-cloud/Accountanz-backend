@@ -9,6 +9,7 @@ import { notifyTaskAssigned, notifyTaskSubmitted } from "../notifications/notifi
 import { assertCanLogTime } from "../timesheets/timesheet.guard.js";
 import { emitTaskStatus, emitWorkflowEvent } from "../workflows/workflow.events.js";
 import { isCovering } from "../staff/staff.cover.js";
+import { mirrorTask } from "../project-items/item.sources.js";
 import * as repo from "./task.repository.js";
 import { OPEN_STATUSES, type ChecklistItem, type GenerationCandidate, type GenerationResult, type TaskDetail, type TaskOptions, type TaskRecord } from "./task.types.js";
 import type { CreateTaskInput, TaskListQuery, UpdateTaskInput, WorkLogInput } from "./task.validation.js";
@@ -167,6 +168,7 @@ export async function createTask(actor: AuthUser, input: CreateTaskInput) {
     );
     await recordAudit(actor, { action: "Task created", entityType: "Task", entityId: newId, clientId: input.client_id, details: `${input.title} (${period}) · one-off` }, conn);
     await emitTaskCreated(conn, newId, input.client_id, actor.id, input.assignee_id);
+    await mirrorTask(newId, conn);
     return newId;
   });
   void notifyTaskAssigned(id, actor);
@@ -226,6 +228,7 @@ export async function createTaskForClient(actor: AuthUser, client: { clientId: n
     );
     await recordAudit(actor, { action: "Task created", entityType: "Task", entityId: newId, clientId: client.clientId, details: `${input.title} (${period}) · requested by client owner` }, conn);
     await emitTaskCreated(conn, newId, client.clientId, actor.id, assigneeId);
+    await mirrorTask(newId, conn);
     return newId;
   });
   void notifyTaskAssigned(id, actor);
@@ -255,6 +258,7 @@ export async function updateTaskForClient(actor: AuthUser, client: { clientId: n
       { title: input.title, description: input.description, due_date: input.due_date, period, checklist: mergeChecklist(task.checklist, texts) },
       conn,
     );
+    await mirrorTask(id, conn);
     await recordAudit(actor, { action: "Task updated", entityType: "Task", entityId: id, clientId: client.clientId, details: `${input.title} · edited by client owner` }, conn);
   });
   return { id };
@@ -326,6 +330,7 @@ export async function updateTask(actor: AuthUser, id: number, input: UpdateTaskI
     }
 
     await repo.updateTaskFields(id, changes, conn);
+    await mirrorTask(id, conn);
     await recordAudit(actor, { action: "Task updated", entityType: "Task", entityId: id, clientId: task.client_id, details: `${task.title}: ${Object.keys(changes).map((k) => k.replaceAll("_", " ")).join(", ")}` }, conn);
     reassigned = changes.assignee_id !== undefined;
     if (reassigned) await emitWorkflowEvent(conn, { module: "task", type: "assigned", recordId: id, clientId: task.client_id, actorId: actor.id, data: { assignee_id: changes.assignee_id } });
@@ -346,6 +351,7 @@ export async function updateChecklist(actor: AuthUser, id: number, done: boolean
     if (done.length !== task.checklist.length) throw AppError.conflict("The checklist changed. Reload the task and try again.");
     const checklist = task.checklist.map((c, i) => ({ ...c, done: done[i]! }));
     await repo.setChecklistAndStatus(id, checklist, task.status === "todo" ? "in_progress" : task.status, conn);
+    await mirrorTask(id, conn);
     if (task.status === "todo") await emitTaskStatus(conn, { id, clientId: task.client_id, actorId: actor.id, from: task.status, to: "in_progress" });
   });
   return getTaskDetail(actor, id);
@@ -360,6 +366,7 @@ export async function startTask(actor: AuthUser, id: number) {
     if (task.status === "in_progress") return;
     if (task.status !== "todo" && task.status !== "returned") throw AppError.conflict(`This task is ${task.status.replace("_", " ")} and can't be moved back to in progress`);
     await repo.setChecklistAndStatus(id, task.checklist, "in_progress", conn);
+    await mirrorTask(id, conn);
     await emitTaskStatus(conn, { id, clientId: task.client_id, actorId: actor.id, from: task.status, to: "in_progress" });
     await recordAudit(actor, { action: task.status === "returned" ? "Task resumed" : "Task started", entityType: "Task", entityId: id, clientId: task.client_id, details: `${task.title} (${task.period})` }, conn);
   });
@@ -390,6 +397,7 @@ export async function submitTask(actor: AuthUser, id: number) {
     if (open > 0) throw new AppError("VALIDATION_ERROR", `Tick every checklist point before submitting (${open} left)`);
     if (!task.reviewer_id) throw new AppError("VALIDATION_ERROR", "This task has no reviewer yet. Ask your finance manager to set one.");
     await repo.markSubmitted(id, conn);
+    await mirrorTask(id, conn);
     await emitTaskStatus(conn, { id, clientId: task.client_id, actorId: actor.id, from: task.status, to: "submitted" });
     await recordAudit(actor, { action: "Task submitted", entityType: "Task", entityId: id, clientId: task.client_id, details: `${task.title} (${task.period})` }, conn);
   });
@@ -479,6 +487,7 @@ export async function generateTasks(actor: AuthUser, period: string): Promise<Ge
       if (inserted) {
         created++;
         await emitTaskCreated(conn, inserted, c.client_id, actor.id, assigneeId);
+        await mirrorTask(inserted, conn);
       }
     }
 

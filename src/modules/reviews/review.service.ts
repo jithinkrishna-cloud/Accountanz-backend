@@ -5,6 +5,7 @@ import { recordAudit } from "../audit/audit.service.js";
 import { notifyTaskReviewed } from "../notifications/notification.service.js";
 import { canReviewTask } from "../tasks/task.service.js";
 import { emitTaskStatus } from "../workflows/workflow.events.js";
+import { mirrorTask } from "../project-items/item.sources.js";
 import * as repo from "./review.repository.js";
 import type { ReviewDecisionInput } from "./review.validation.js";
 
@@ -32,6 +33,7 @@ export async function decideReview(actor: AuthUser, taskId: number, input: Revie
     const submissionNumber = await repo.nextSubmissionNumber(taskId, conn);
     await repo.insertReview({ taskId, reviewerId: actor.id, decision: input.decision, comments: input.comments, submissionNumber }, conn);
     await repo.setTaskDecision(taskId, input.decision, actor.id, conn);
+    await mirrorTask(taskId, conn);
     await emitTaskStatus(conn, { id: taskId, clientId: task.client_id, actorId: actor.id, from: task.status, to: input.decision });
 
     await recordAudit(

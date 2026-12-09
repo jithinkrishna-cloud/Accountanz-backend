@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "db:migrate": "tsx src/database/migrate.ts",
     "db:seed": "tsx src/database/seeds/seed.ts",
+    "db:backfill-board": "tsx src/database/backfill-workspace-links.ts",
     "db:reset": "tsx src/database/migrate.ts --fresh && tsx src/database/seeds/seed.ts",
     "test": "vitest run"
   },

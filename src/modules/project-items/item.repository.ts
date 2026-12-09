@@ -12,7 +12,7 @@ const SELECT = `
          i.status_id, st.name AS status_name, st.category AS status_category, i.priority,
          i.assignee_id, au.full_name AS assignee_name, i.reporter_id, ru.full_name AS reporter_name,
          i.parent_id, p.number AS parent_number, p.title AS parent_title,
-         i.sprint_id, sp.name AS sprint_name, i.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name,
+         i.sprint_id, sp.name AS sprint_name, i.client_id, COALESCE(c.trade_name, c.legal_name) AS client_name, i.source_task_id, i.source_filing_id,
          i.story_points, i.original_estimate_minutes,
          (SELECT CAST(COALESCE(SUM(w.minutes), 0) AS UNSIGNED) FROM project_item_worklogs w WHERE w.item_id = i.id) AS time_spent_minutes,
          i.start_date, i.due_date, i.\`rank\`, i.resolved_at, i.created_at, i.updated_at,

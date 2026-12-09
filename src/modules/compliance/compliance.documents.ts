@@ -16,6 +16,7 @@ import { findActiveContact } from "../notifications/notification.repository.js";
 import { RULE_BY_CODE } from "./compliance.rules.js";
 import type { FilingRow } from "./compliance.repository.js";
 import { notifyInApp } from "../notifications/inbox.service.js";
+import { mirrorFiling, mirrorFilingNow } from "../project-items/item.sources.js";
 
 /**
  * Where compliance meets the Document Centre:
@@ -55,6 +56,7 @@ export async function requestFromClient(actor: AuthUser, f: FilingRow, input: { 
     // Compliance requests aren't tied to a task; the column allows that.
     const id = await docRepo.insertRequest({ client_id: f.client_id, task_id: null as unknown as number, description: input.description, period: periodOf(f.period_label), due_date: dueDate }, actor.id, folderId, conn);
     await execute(`UPDATE compliance_filings SET request_id = ?, status = 'waiting_client' WHERE id = ?`, [id, f.id], conn);
+    await mirrorFiling(f.id, conn);
     await emitWorkflowEvent(conn, { module: "request", type: "created", recordId: id, clientId: f.client_id, actorId: actor.id });
     await recordAudit(actor, { action: "Document requested", entityType: "DocumentRequest", entityId: id, clientId: f.client_id, details: requestLabel(id, input.description) }, conn);
     await recordAudit(actor, { action: "Filing updated", entityType: "ComplianceFiling", entityId: f.id, clientId: f.client_id, details: `${ruleName(f.rule_code)} ${f.period_label}: waiting on client · documents requested by ${dueDate}` }, conn);
@@ -75,6 +77,7 @@ export async function onRequestFulfilled(requestId: number, actor: AuthUser | nu
     );
     if (!f) return;
     await execute(`UPDATE compliance_filings SET status = 'in_progress' WHERE id = ?`, [f.id]);
+    await mirrorFilingNow(f.id);
     await recordAudit(actor, { action: "Filing updated", entityType: "ComplianceFiling", entityId: f.id, clientId: f.client_id, details: `${ruleName(f.rule_code)} ${f.period_label}: documents received → in progress` });
     // The person who asked already hears about the upload (existing notification); tell the owner if that's someone else.
     if (f.assignee_id && f.assignee_id !== f.requested_by) {

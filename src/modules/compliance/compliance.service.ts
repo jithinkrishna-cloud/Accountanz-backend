@@ -11,6 +11,7 @@ import { notifyFiled, runReminders } from "./compliance.reminders.js";
 import { sendDocumentDueReminders } from "../notifications/notification.service.js";
 import type { FileInput, FilingListQuery, FilingUpdateInput, RequestDocumentsInput, SettingsInput } from "./compliance.validation.js";
 import { requestFromClient, storeProof } from "./compliance.documents.js";
+import { mirrorFiling, reconcileClient } from "../project-items/item.sources.js";
 
 /**
  * Compliance calendar. Which filings a client has comes from their registrations (compliance.rules); a generator
@@ -73,6 +74,12 @@ export async function generateForClient(clientId: number) {
       if (await repo.insertIfMissing({ client_id: clientId, rule_code: r.rule.code, ...period, handled_by: r.handledBy, assignee_id: r.assignee })) created++;
     }
     await repo.refreshOpen(clientId, r.rule.code, r.handledBy, r.assignee);
+  }
+  // New filings, and owners refreshOpen changed, go onto the client's Workspace board (never fails the generation).
+  try {
+    await reconcileClient(clientId);
+  } catch (err) {
+    logger.warn({ err, clientId }, "Couldn't link compliance work to the Workspace board");
   }
   return created;
 }
@@ -199,6 +206,7 @@ export async function updateFiling(actor: AuthUser, id: number, input: FilingUpd
   if (!changes.length) return getFiling(actor, id);
   await withTransaction(async (conn) => {
     await repo.updateFiling(id, fields, conn);
+    await mirrorFiling(id, conn);
     await recordAudit(actor, { action: "Filing updated", entityType: "ComplianceFiling", entityId: id, clientId: f.client_id, details: `${describe(f.rule_code).rule_name} ${f.period_label}: ${changes.join("; ")}` }, conn);
   });
   return getFiling(actor, id);
@@ -211,6 +219,7 @@ export async function fileFiling(actor: AuthUser, id: number, input: FileInput) 
   assertProof(f, input);
   await withTransaction(async (conn) => {
     await repo.updateFiling(id, { status: "filed", filed_on: input.filed_on, filed_by: actor.id, acknowledgement_no: input.acknowledgement_no, amount_paid: input.amount_paid ?? null, proof_pending_reason: f.proof_document_id ? null : input.proof_pending_reason!, ...(input.notes ? { notes: input.notes } : {}) }, conn);
+    await mirrorFiling(id, conn);
     await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId: f.client_id, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no}${f.proof_document_id ? " · proof attached" : ` · proof pending: ${input.proof_pending_reason}`}` }, conn);
   });
   await notifyFiled(f, input.acknowledgement_no, input.filed_on);
@@ -274,6 +283,7 @@ export async function clientFile(actor: AuthUser, clientId: number, id: number, 
   assertProof(f, input);
   await withTransaction(async (conn) => {
     await repo.updateFiling(id, { status: "filed", filed_on: input.filed_on, filed_by: actor.id, acknowledgement_no: input.acknowledgement_no, amount_paid: input.amount_paid ?? null, proof_pending_reason: f.proof_document_id ? null : input.proof_pending_reason! }, conn);
+    await mirrorFiling(id, conn);
     await recordAudit(actor, { action: "Filing filed", entityType: "ComplianceFiling", entityId: id, clientId, details: `${describe(f.rule_code).rule_name} ${f.period_label} · ack ${input.acknowledgement_no}${f.proof_document_id ? " · proof attached" : ` · proof pending: ${input.proof_pending_reason}`} (by the client)` }, conn);
   });
   return clientView(clientId);

@@ -5,6 +5,7 @@ import { AppError } from "../../utils/app-error.js";
 import { humanize } from "../../utils/format.js";
 import { recordAudit } from "../audit/audit.service.js";
 import { onClientTeamChanged } from "../projects/client-space-hooks.js";
+import { mirrorTask } from "../project-items/item.sources.js";
 
 /** Work still with the person: tasks to do (not yet submitted) and submissions waiting for their review. */
 const OPEN_TASK_STATUSES = ["todo", "in_progress", "returned"] as const;
@@ -140,6 +141,7 @@ export async function handOverWork(actor: AuthUser, fromUserId: number, toUserId
   );
   if (tasks.length) {
     await execute(`UPDATE tasks SET assignee_id = ? WHERE id IN (${tasks.map(() => "?").join(",")})`, [toUserId, ...tasks.map((t) => t.id)], conn);
+    for (const t of tasks) await mirrorTask(t.id, conn);
   }
   const reviews = await execute(`UPDATE tasks SET reviewer_id = ? WHERE reviewer_id = ? AND status = 'submitted'`, [toUserId, fromUserId], conn);
 

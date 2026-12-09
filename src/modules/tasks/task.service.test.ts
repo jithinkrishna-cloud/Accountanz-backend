@@ -17,7 +17,8 @@ const m = vi.hoisted(() => ({
   updateTaskFields: vi.fn(),
 }));
 
-vi.mock("../../database/connection.js", () => ({ withTransaction: (fn: (c: unknown) => unknown) => fn({}) }));
+vi.mock("../../database/connection.js", () => ({ withTransaction: (fn: (c: unknown) => unknown) => fn({}), execute: vi.fn(async () => [{ affectedRows: 1 }, []]) }));
+vi.mock("../project-items/item.sources.js", () => ({ mirrorTask: vi.fn() }));
 vi.mock("../audit/audit.service.js", () => ({ recordAudit: m.recordAudit }));
 // Nobody is on leave in these tests.
 vi.mock("../staff/staff.cover.js", () => ({ isCovering: async () => false, coveringSql: () => "FALSE" }));
