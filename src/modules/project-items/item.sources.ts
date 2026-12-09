@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { PoolConnection } from "mysql2/promise";
 import { execute, query, queryOne, withTransaction, type Param } from "../../database/connection.js";
 import { logger } from "../../utils/logger.js";
@@ -79,10 +80,18 @@ interface Desired {
 const primarySpaceOf = (clientId: number, conn: PoolConnection) =>
   queryOne<{ id: number }>(`SELECT id FROM project_spaces WHERE primary_client_id = ? AND archived_at IS NULL`, [clientId], conn);
 
-const logActivity = (itemId: number, action: string, field: string | null, oldV: string | null, newV: string | null, conn: PoolConnection) =>
-  execute(`INSERT INTO project_item_activity (item_id, actor_id, action, field, old_value, new_value) VALUES (?, NULL, ?, ?, ?, ?)`, [itemId, action, field, oldV?.slice(0, 500) ?? null, newV?.slice(0, 500) ?? null], conn);
+const logActivity = (itemId: number, action: string, field: string | null, oldV: string | null, newV: string | null, conn: PoolConnection, actorId: number | null = null) =>
+  execute(`INSERT INTO project_item_activity (item_id, actor_id, action, field, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?)`, [itemId, actorId, action, field, oldV?.slice(0, 500) ?? null, newV?.slice(0, 500) ?? null], conn);
 
 const userName = async (id: number | null, conn: PoolConnection) => (id ? ((await queryOne<{ n: string }>(`SELECT full_name AS n FROM users WHERE id = ?`, [id], conn))?.n ?? null) : null);
+
+/**
+ * A change someone makes on the board (moving a card, picking an assignee) is carried out by the task or filing, whose
+ * sync then updates the card. Inside `asBoardAction` that sync credits the person, not "Accountanz", and leaves the
+ * column to the board's own move, which places the card where it was dropped and records the move under their name.
+ */
+const boardAction = new AsyncLocalStorage<{ itemId: number; actorId: number }>();
+export const asBoardAction = <T>(itemId: number, actorId: number, fn: () => Promise<T>) => boardAction.run({ itemId, actorId }, fn);
 
 const isDup = (e: unknown) => (e as { code?: string })?.code === "ER_DUP_ENTRY";
 
@@ -121,10 +130,12 @@ async function upsert(kind: SourceKind, sourceId: number, want: Desired, mayCrea
   // Mirror what the source owns. The status only changes when the source moved to another lane, so a card the team
   // placed in one of several equivalent statuses stays where they put it.
   const { lanes, laneOf } = await spaceLanes(item.space_id, conn);
+  const by = boardAction.getStore();
+  const fromBoard = by?.itemId === item.id;
   const sets: Record<string, Param> = {};
   const log: [string, string | null, string | null][] = [];
   let resolved: boolean | undefined;
-  if (laneOf(item.status_id) !== want.lane) {
+  if (!fromBoard && laneOf(item.status_id) !== want.lane) {
     const to = lanes[want.lane];
     const from = await queryOne<{ name: string }>(`SELECT name FROM project_statuses WHERE id = ?`, [item.status_id], conn);
     sets.status_id = to.id;
@@ -151,7 +162,10 @@ async function upsert(kind: SourceKind, sourceId: number, want: Desired, mayCrea
   if (!cols.length) return item.id;
   const extra = resolved === undefined ? [] : [resolved ? "resolved_at = COALESCE(resolved_at, UTC_TIMESTAMP())" : "resolved_at = NULL"];
   await execute(`UPDATE project_items SET ${[...cols.map((c) => `\`${c}\` = ?`), ...extra].join(", ")} WHERE id = ?`, [...Object.values(sets), item.id], conn);
-  for (const [field, o, n] of log) await logActivity(item.id, "synced", field, o, n, conn);
+  for (const [field, o, n] of log) {
+    if (fromBoard) await logActivity(item.id, "updated", field, o, n, conn, by!.actorId);
+    else await logActivity(item.id, "synced", field, o, n, conn);
+  }
   return item.id;
 }
 

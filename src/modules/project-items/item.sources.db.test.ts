@@ -174,8 +174,13 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("workspace links to tasks and 
     const f = (await teamFilings())[0]!;
     const l = await lanes();
     const n = (await itemFor("source_filing_id", f.id))!.number;
+    const itemId = (await itemFor("source_filing_id", f.id))!.id;
+    const statusLog = () =>
+      query<{ actor_id: number | null; action: string; new_value: string }>(`SELECT actor_id, action, new_value FROM project_item_activity WHERE item_id = ? AND field = 'status' ORDER BY id`, [itemId]);
     await moveItem(users.booker, await space("booker"), n, { status_id: l.doing.id });
     expect((await queryOne<{ s: string }>(`SELECT status AS s FROM compliance_filings WHERE id = ?`, [f.id]))!.s).toBe("in_progress");
+    // The drag is in History under the person who made it, once, not as a change "from the filing".
+    expect(await statusLog()).toEqual([{ actor_id: users.booker.id, action: "updated", new_value: l.doing.name }]);
 
     await expect(moveItem(users.booker, await space("booker"), n, { status_id: l.done.id })).rejects.toMatchObject({ status: 409 });
     expect((await queryOne<{ s: string }>(`SELECT status AS s FROM compliance_filings WHERE id = ?`, [f.id]))!.s).toBe("in_progress");
@@ -185,6 +190,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("workspace links to tasks and 
     await expect(fileFiling(users.booker, f.id, { acknowledgement_no: "AA3204401234567", filed_on: today, notes: null, proof_pending_reason: null })).rejects.toMatchObject({ status: 400 });
     await fileFiling(users.booker, f.id, { acknowledgement_no: "AA3204401234567", filed_on: today, notes: null, proof_pending_reason: "Portal receipt not downloaded yet" });
     expect((await itemFor("source_filing_id", f.id))!.status_id).toBe(l.done.id);
+    // Filing it happened on the filing, so the card's move to Done is the system's.
+    expect((await statusLog()).at(-1)).toEqual({ actor_id: null, action: "synced", new_value: l.done.name });
   });
 
   it("keeps the board to the client's team", async () => {

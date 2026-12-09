@@ -8,7 +8,7 @@ import { requireLinkableClient } from "../access/client-access.js";
 import type { SpaceContext } from "../projects/project.types.js";
 import * as repo from "./item.repository.js";
 import { applySourceFields, applySourceStatus, isLinked } from "./item.source-actions.js";
-import { itemSource } from "./item.sources.js";
+import { asBoardAction, itemSource } from "./item.sources.js";
 import { MAX_ATTACHMENTS, type ItemDetail } from "./item.types.js";
 import type { CreateItemInput, ListItemsQuery, MoveItemInput, UpdateItemInput, WorklogInput } from "./item.validation.js";
 
@@ -119,7 +119,7 @@ const display = (v: unknown) => (v === null || v === undefined || v === "" ? nul
 export async function updateItem(actor: AuthUser, space: SpaceContext, number: number, rawInput: UpdateItemInput) {
   // A linked item's task/filing fields change on the task or filing first (with its rules); the board keeps the rest.
   const current = await requireItem(space, number);
-  const input = isLinked(current) ? await applySourceFields(actor, space, current, rawInput) : rawInput;
+  const input = isLinked(current) ? await asBoardAction(current.id, actor.id, () => applySourceFields(actor, space, current, rawInput)) : rawInput;
   await withTransaction(async (conn) => {
     const item = await requireItem(space, number, conn);
     const sets: Record<string, string | number | null> = {};
@@ -189,7 +189,9 @@ export async function moveItem(actor: AuthUser, space: SpaceContext, number: num
   // Dropping a linked card on another column asks the task or filing to move (start, submit, reopen); a move its
   // rules don't allow (approve, file) is refused, and the card goes back.
   const current = await requireItem(space, number);
-  if (isLinked(current) && input.status_id !== undefined && input.status_id !== current.status_id) await applySourceStatus(actor, space, current, input.status_id);
+  if (isLinked(current) && input.status_id !== undefined && input.status_id !== current.status_id) {
+    await asBoardAction(current.id, actor.id, () => applySourceStatus(actor, space, current, input.status_id!));
+  }
   await withTransaction(async (conn) => {
     const item = await requireItem(space, number, conn);
     const prev = input.prev_number ? await repo.findItemRef(space.id, input.prev_number, conn) : null;
