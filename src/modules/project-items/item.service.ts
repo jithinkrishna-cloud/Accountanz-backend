@@ -260,10 +260,10 @@ export async function addWorklog(actor: AuthUser, space: SpaceContext, number: n
 /** The person who logged it, or a space Administrator, can remove an entry. */
 export async function deleteWorklog(actor: AuthUser, space: SpaceContext, number: number, id: number) {
   const item = await requireItem(space, number);
-  const w = await repo.findWorklog(item.id, id);
-  if (!w) throw AppError.notFound("Work log");
-  if (w.user_id !== actor.id && space.role !== "admin") throw AppError.forbidden("Only the person who logged it or a space Administrator can remove this");
   await withTransaction(async (conn) => {
+    const w = await repo.findWorklog(item.id, id, conn);
+    if (!w) throw AppError.notFound("Work log");
+    if (w.user_id !== actor.id && space.role !== "admin") throw AppError.forbidden("Only the person who logged it or a space Administrator can remove this");
     await assertEntryOpen({ payout_id: w.payout_id, date: w.work_date }, conn);
     await repo.deleteWorklog(id, conn);
     await repo.logActivity(item.id, actor.id, "removed work log", "time spent", formatMinutes(w.minutes), null, conn);
