@@ -1,5 +1,6 @@
 import type { PoolConnection } from "mysql2/promise";
 import { withTransaction } from "../../database/connection.js";
+import { refreshClientCompliance } from "../compliance/compliance.refresh.js";
 import type { AuthUser } from "../../types/auth.types.js";
 import { AppError } from "../../utils/app-error.js";
 import { recordAudit } from "../audit/audit.service.js";
@@ -85,7 +86,7 @@ export async function withdrawChange(actor: AuthUser, ctx: ClientContext, id: nu
 /** Staff change an engagement's package directly (after a call, say). Recorded as an approved change. */
 export async function staffChange(actor: AuthUser, engagementId: number, input: StaffPackageChangeInput) {
   const pkg = await activePackage(input.package_id);
-  await withTransaction(async (conn) => {
+  const clientId = await withTransaction(async (conn) => {
     const pending = await repo.pendingForEngagement(engagementId, conn);
     if (pending) throw AppError.conflict(`The client has asked to move to ${pending.to_package_name}. Approve or decline that request first.`);
     const locked = await engagementRepo.lockEngagement(engagementId, conn);
@@ -98,7 +99,9 @@ export async function staffChange(actor: AuthUser, engagementId: number, input: 
       conn,
     );
     await recordAudit(actor, { action: "Package changed", entityType: "Engagement", entityId: engagementId, clientId: engagement.client_id, details: `${before.package_name} → ${pkg.name}${effect}${input.note ? `: ${input.note}` : ""} (change #${id})` }, conn);
+    return engagement.client_id;
   });
+  await refreshClientCompliance(clientId); // the new package's services decide who files what
   return engagementRepo.findEngagement(engagementId);
 }
 
@@ -122,5 +125,6 @@ export async function decideChange(actor: AuthUser, id: number, input: PackageCh
       details: `${r.from_package_name} → ${r.to_package_name}${effect}${input.note ? `: ${input.note}` : ""}`,
     }, conn);
   });
+  if (input.decision === "approved") await refreshClientCompliance(r.client_id);
   return { change: await repo.findChange(id), engagement: await engagementRepo.findEngagement(r.engagement_id) };
 }

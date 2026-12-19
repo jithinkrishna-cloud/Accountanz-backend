@@ -8,6 +8,7 @@ import { sha256 } from "../../utils/crypto.js";
 import { sendMail } from "../../utils/mailer.js";
 import { recordAudit } from "../audit/audit.service.js";
 import { endAllForUser } from "../assignments/assignment.service.js";
+import { refreshClientCompliance } from "../compliance/compliance.refresh.js";
 import { removeFromAllGroups } from "../staff-groups/staff-group.service.js";
 import { issueUserToken } from "../auth/auth.service.js";
 import { revokeAllRefreshTokens } from "../auth/auth.repository.js";
@@ -176,8 +177,9 @@ export async function updateStaff(actor: AuthUser, userId: number, { handover_to
     // Groups only list people who can still be assigned.
     if (changes.status === "disabled" || rejected) await removeFromAllGroups(actor, userId, `${before.full_name}, ${rejected ? "verification rejected" : "account disabled"}`, conn);
     // A rejected person loses client access too, not just sign-in.
-    return rejected ? endAllForUser(actor, userId, "verification rejected", conn) : 0;
+    return rejected ? endAllForUser(actor, userId, "verification rejected", conn) : { count: 0, clientIds: [] };
   });
+  await refreshClientCompliance(...endedAssignments.clientIds);
   for (const taskId of moved) void notifyTaskAssigned(taskId, actor);
-  return { ...(await getStaff(userId)), ended_assignments: endedAssignments };
+  return { ...(await getStaff(userId)), ended_assignments: endedAssignments.count };
 }

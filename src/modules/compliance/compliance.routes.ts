@@ -3,7 +3,7 @@ import { idParam, validate, type IdParam } from "../../middleware/validate.js";
 import { singleFile } from "../../middleware/upload.js";
 import * as service from "./compliance.service.js";
 import { AppError } from "../../utils/app-error.js";
-import { fileSchema, filingListQuerySchema, filingUpdateSchema, requestDocumentsSchema, settingsSchema, type FileInput, type FilingListQuery, type FilingUpdateInput, type RequestDocumentsInput, type SettingsInput } from "./compliance.validation.js";
+import { closeStaleSchema, fileSchema, filingListQuerySchema, filingUpdateSchema, requestDocumentsSchema, settingsSchema, type CloseStaleInput, type FileInput, type FilingListQuery, type FilingUpdateInput, type RequestDocumentsInput, type SettingsInput } from "./compliance.validation.js";
 
 /** Proof of filing: acknowledgement PDF, challan or screenshot. */
 export const proofUpload = () => singleFile("file", { maxMb: 10, extensions: ["pdf", "png", "jpg", "jpeg", "webp"], label: "Proof" });
@@ -21,6 +21,9 @@ complianceRoutes.get("/clients/:id/settings", validate({ params: idParam }), asy
 });
 complianceRoutes.put("/clients/:id/settings", validate({ params: idParam, body: settingsSchema }), async (req, res) => {
   res.json(await service.saveClientSettings(req.user!, id(res), req.body as SettingsInput));
+});
+complianceRoutes.post("/clients/:id/close-stale", validate({ params: idParam, body: closeStaleSchema }), async (req, res) => {
+  res.json(await service.closeStaleFilings(req.user!, id(res), req.body as CloseStaleInput));
 });
 complianceRoutes.get("/:id", validate({ params: idParam }), async (req, res) => {
   res.json(await service.getFiling(req.user!, id(res)));

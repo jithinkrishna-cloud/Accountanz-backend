@@ -34,6 +34,26 @@ export function complianceDueEmail(d: { recipientName: string; ownerName: string
   };
 }
 
+/** To a company owner: a filing their company files itself is coming up. */
+export function clientFilingDueEmail(d: { recipientName: string; filing: FilingRef; daysLeft: number }): EmailContent {
+  const f = d.filing;
+  const when = whenText(d.daysLeft);
+  const url = appUrl("/app/compliance");
+  return {
+    subject: `${d.daysLeft <= 0 ? "Due today" : `Due ${when}`}: ${f.ruleName} (${f.periodLabel})`,
+    html: layout({
+      title: `${f.ruleName} is due ${when}`,
+      preheader: `${f.clientName} · ${f.periodLabel} · due ${date(f.dueDate)}`,
+      body:
+        paragraph(`Hi ${d.recipientName},`) +
+        paragraph(`${f.ruleName} for ${f.clientName} is due ${when}. Your company files this one itself. Once it's filed, record the acknowledgement number in your portal so your accounting team can see it.`) +
+        facts([["Company", f.clientName], ["Filing", f.ruleName], ["Period", f.periodLabel], ["Due", date(f.dueDate)]]) +
+        button("Open Compliance", url),
+    }),
+    text: plainText(`Hi ${d.recipientName},`, `${f.ruleName} for ${f.clientName} (${f.periodLabel}) is due ${when} (${date(f.dueDate)}). Your company files this one itself; record the acknowledgement number in your portal once it's filed.`, `Open Compliance: ${url}`),
+  };
+}
+
 export function complianceDigestEmail(d: { recipientName: string; items: (FilingRef & { ownerName: string | null; daysOverdue: number })[]; scope: "mine" | "all"; portal: "admin" | "team" }): EmailContent {
   const url = appUrl(`/${d.portal}/compliance`);
   const n = d.items.length;

@@ -17,6 +17,7 @@ import { RULE_BY_CODE } from "./compliance.rules.js";
 import type { FilingRow } from "./compliance.repository.js";
 import { notifyInApp } from "../notifications/inbox.service.js";
 import { mirrorFiling, mirrorFilingNow } from "../project-items/item.sources.js";
+import { todayIst } from "../timesheets/timesheet.guard.js";
 
 /**
  * Where compliance meets the Document Centre:
@@ -28,7 +29,7 @@ import { mirrorFiling, mirrorFilingNow } from "../project-items/item.sources.js"
 const ruleName = (code: string) => RULE_BY_CODE.get(code)?.name ?? code;
 /** "2026-11" style labels are real periods; quarterly/annual labels aren't. */
 const periodOf = (label: string) => (/^\d{4}-\d{2}$/.test(label) ? label : null);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayIst();
 
 /** Default for the request's due date: 5 days before the filing; never in the past; never after the filing itself. */
 export function defaultRequestDue(filingDue: string, now = today()) {

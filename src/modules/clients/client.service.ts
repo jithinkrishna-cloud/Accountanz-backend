@@ -11,6 +11,7 @@ import { recordAudit } from "../audit/audit.service.js";
 import { assertSoftwareChangeAllowed } from "../journl/journl.connection.service.js";
 import * as onboardingRepo from "../onboarding/onboarding.repository.js";
 import * as repo from "./client.repository.js";
+import { refreshClientCompliance } from "../compliance/compliance.refresh.js";
 import type {
   BranchInput,
   ClientInput,
@@ -49,6 +50,7 @@ export async function createClient(actor: AuthUser, input: ClientInput) {
     }
     return newId;
   });
+  await refreshClientCompliance(id);
   return getClient(id);
 }
 
@@ -67,6 +69,8 @@ export async function updateClient(actor: AuthUser, id: number, input: ClientUpd
       conn,
     );
   });
+  // Status, business type, state and GSTIN decide which filings apply.
+  await refreshClientCompliance(id);
   return getClient(id);
 }
 
@@ -154,12 +158,15 @@ export async function saveTaxDetails(actor: AuthUser, clientId: number, input: C
       throw new AppError("CONFLICT", message, { fieldErrors: { gstin: [message] } });
     }
   }
-  return withTransaction(async (conn) => {
+  const saved = await withTransaction(async (conn) => {
     const details = await repo.upsertTaxDetails(clientId, input, conn);
     await repo.mirrorTaxToClient(clientId, input.pan_number, input.gstin, conn);
     await recordAudit(actor, { action: "Client tax details saved", entityType: "Client", entityId: clientId, clientId }, conn);
     return details;
   });
+  // Registrations (GSTIN, TAN, PF, ESI, professional tax) decide which filings apply.
+  await refreshClientCompliance(clientId);
+  return saved;
 }
 
 const OWNERSHIP_ERROR = "Total ownership across stakeholders can't exceed 100%";
@@ -222,5 +229,6 @@ export async function saveFinancialProfile(actor: AuthUser, clientId: number, in
   await getClient(clientId);
   const profile = await repo.upsertFinancialProfile(clientId, input);
   await recordAudit(actor, { action: "Client financial profile saved", entityType: "Client", entityId: clientId, clientId });
+  await refreshClientCompliance(clientId); // turnover decides GSTR-9
   return profile;
 }

@@ -9,9 +9,10 @@ import { addDays, AUTHORITY_LABELS, RULE_BY_CODE, RULES, type ComplianceProfile,
 import * as repo from "./compliance.repository.js";
 import { notifyFiled, runReminders } from "./compliance.reminders.js";
 import { sendDocumentDueReminders } from "../notifications/notification.service.js";
-import type { FileInput, FilingListQuery, FilingUpdateInput, RequestDocumentsInput, SettingsInput } from "./compliance.validation.js";
+import type { CloseStaleInput, FileInput, FilingListQuery, FilingUpdateInput, RequestDocumentsInput, SettingsInput } from "./compliance.validation.js";
 import { requestFromClient, storeProof } from "./compliance.documents.js";
 import { mirrorFiling, reconcileClient } from "../project-items/item.sources.js";
+import { todayIst } from "../timesheets/timesheet.guard.js";
 
 /**
  * Compliance calendar. Which filings a client has comes from their registrations (compliance.rules); a generator
@@ -22,7 +23,8 @@ import { mirrorFiling, reconcileClient } from "../project-items/item.sources.js"
 /** How far ahead (and back, on first run) periods are created. */
 const AHEAD_DAYS = 75;
 const BACK_DAYS = 30;
-const today = () => new Date().toISOString().slice(0, 10);
+/** Due dates are Indian dates, so "today" is the date in India, not on the server. */
+const today = () => todayIst();
 const registered = (s: string | null) => s === "registered";
 
 export function toProfile(r: repo.ProfileRow): ComplianceProfile {
@@ -54,7 +56,7 @@ async function resolveRules(clientId: number, row: repo.ProfileRow) {
     const enabled = s?.enabled == null ? auto.applies : !!s.enabled;
     const engaged = !!rule.service && services.includes(rule.service);
     const handledBy: repo.HandledBy = s?.handled_by ?? (engaged ? "team" : "client");
-    return { rule, profile: p, auto, setting: s ?? null, enabled, engaged, handledBy, assignee: handledBy === "team" ? (s?.assignee_id ?? ownerFor(rule)) : null, team };
+    return { rule, profile: p, auto, setting: s ?? null, enabled, engaged, handledBy, assignee: handledBy === "team" ? (s?.assignee_id ?? ownerFor(rule)) : null, team, ownerFor };
   });
 }
 
@@ -62,18 +64,32 @@ async function resolveRules(clientId: number, row: repo.ProfileRow) {
 export async function generateForClient(clientId: number) {
   const row = await repo.profile(clientId);
   if (!row || !["active", "onboarding"].includes(row.client_status)) return 0;
-  const from = addDays(today(), -BACK_DAYS);
-  const to = addDays(today(), AHEAD_DAYS);
+  const now = today();
+  const from = addDays(now, -BACK_DAYS);
+  const to = addDays(now, AHEAD_DAYS);
   let created = 0;
-  for (const r of await resolveRules(clientId, row)) {
+  const rules = await resolveRules(clientId, row);
+  const team = rules[0]?.team ?? [];
+  const teamIds = [...new Set(team.map((m) => m.user_id))];
+  const nameOf = (id: number | null) => (id == null ? "nobody (unassigned)" : (team.find((m) => m.user_id === id)?.full_name ?? `user #${id}`));
+  for (const r of rules) {
     if (!r.enabled) {
-      await repo.removeFutureUntouched(clientId, r.rule.code);
+      await repo.removeFutureUntouched(clientId, r.rule.code, now);
       continue;
     }
+    // The rule's owner: the per-client choice while that person is still on the team, otherwise the default by role.
+    const override = r.setting?.assignee_id ?? null;
+    const owner = override != null && teamIds.includes(override) ? override : r.ownerFor(r.rule);
     for (const period of r.rule.periods(from, to, r.profile)) {
-      if (await repo.insertIfMissing({ client_id: clientId, rule_code: r.rule.code, ...period, handled_by: r.handledBy, assignee_id: r.assignee })) created++;
+      if (await repo.insertIfMissing({ client_id: clientId, rule_code: r.rule.code, ...period, handled_by: r.handledBy, assignee_id: r.handledBy === "team" ? owner : null })) created++;
     }
-    await repo.refreshOpen(clientId, r.rule.code, r.handledBy, r.assignee);
+    await repo.refreshOpen(clientId, r.rule.code, r.handledBy, owner, now);
+    for (const m of await repo.reassignDeparted(clientId, r.rule.code, teamIds, owner)) {
+      await recordAudit(null, {
+        action: "Filing owner reassigned", entityType: "ComplianceFiling", entityId: m.id, clientId, actorLabel: "Compliance",
+        details: `${r.rule.name} ${m.period_label}: owner ${m.assignee_name ?? `user #${m.assignee_id}`} is no longer on the client's team → ${nameOf(owner)}`,
+      });
+    }
   }
   // New filings, and owners refreshOpen changed, go onto the client's Workspace board (never fails the generation).
   try {
@@ -133,8 +149,8 @@ export async function listFilings(actor: AuthUser, q: FilingListQuery) {
   const rule_codes = q.authority ? RULES.filter((r) => r.authority === q.authority).map((r) => r.code) : undefined;
   const assignee_id = q.mine ? actor.id : q.assignee_id;
   const [page, s] = await Promise.all([
-    repo.listFilings({ scope, client_id: q.client_id, status: q.status, view: q.view, rule_codes, assignee_id, handled_by: q.handled_by, from: q.from, to: q.to, page: q.page, pageSize: q.pageSize }),
-    repo.summary(scope, q.client_id ? { sql: "f.client_id = ?", params: [q.client_id] } : q.mine ? { sql: "f.assignee_id = ?", params: [actor.id] } : { sql: "1 = 1", params: [] }),
+    repo.listFilings({ scope, client_id: q.client_id, status: q.status, view: q.view, rule_codes, assignee_id, handled_by: q.handled_by, from: q.from, to: q.to, today: today(), page: q.page, pageSize: q.pageSize }),
+    repo.summary(scope, q.client_id ? { sql: "f.client_id = ?", params: [q.client_id] } : q.mine ? { sql: "f.assignee_id = ?", params: [actor.id] } : { sql: "1 = 1", params: [] }, today()),
   ]);
   const n = (v: string | undefined) => Number(v ?? 0);
   return {
@@ -191,6 +207,7 @@ export async function updateFiling(actor: AuthUser, id: number, input: FilingUpd
   }
   if (input.handled_by && input.handled_by !== f.handled_by) {
     fields.handled_by = input.handled_by;
+    fields.handled_by_locked = 1; // chosen for this filing: settings and package changes leave it alone
     if (input.handled_by === "client") fields.assignee_id = null;
     changes.push(input.handled_by === "client" ? "client files this" : "our team files this");
   }
@@ -234,6 +251,9 @@ export async function getClientSettings(actor: AuthUser, clientId: number) {
   if (!row) throw AppError.notFound("Client");
   const rules = await resolveRules(clientId, row);
   const team = rules[0]?.team ?? [];
+  const off = rules.filter((r) => !r.enabled);
+  const stale = await repo.openFilingsFor(clientId, off.map((r) => r.rule.code));
+  const offBy = new Map(off.map((r) => [r.rule.code, r]));
   return {
     profile: {
       business_type: row.business_type, state: row.state, gstin_status: row.gstin_status, tan_status: row.tan_status,
@@ -248,7 +268,35 @@ export async function getClientSettings(actor: AuthUser, clientId: number) {
     })),
     team: dedupe(team),
     can_edit: isAdmin(actor) || team.some((m) => m.user_id === actor.id && (m.team_role === "finance_manager" || m.team_role === "cfo")),
+    /** Open filings of filing types that no longer apply (e.g. a registration was removed): left for a person to close. */
+    stale_filings: stale.map((f) => ({
+      id: f.id, rule_code: f.rule_code, rule_name: describe(f.rule_code).rule_name, period_label: f.period_label, due_date: f.due_date, status: f.status,
+      overdue: f.due_date < today(), reason: offBy.get(f.rule_code)?.setting?.enabled === 0 ? "Switched off in settings" : (offBy.get(f.rule_code)?.auto.reason ?? "No longer applies"),
+    })),
   };
+}
+
+/**
+ * Marks chosen open filings of filing types that no longer apply as "Not applicable", with the reason in their
+ * notes. Only filings the settings page lists as no longer applying can be closed; filed ones are never changed.
+ */
+export async function closeStaleFilings(actor: AuthUser, clientId: number, input: CloseStaleInput) {
+  const current = await getClientSettings(actor, clientId);
+  if (!current.can_edit) throw AppError.forbidden("Only admins and the client's finance manager or CFO can change this");
+  const stale = new Map(current.stale_filings.map((f) => [f.id, f]));
+  const ids = [...new Set(input.filing_ids)];
+  if (ids.some((id) => !stale.has(id))) throw AppError.conflict("Some of these filings still apply or are already closed. Refresh and try again.");
+  await withTransaction(async (conn) => {
+    for (const id of ids) {
+      const f = await repo.findFilingForUpdate(id, conn);
+      if (!f || f.client_id !== clientId || !isOpen(f.status)) throw AppError.conflict("Some of these filings are already closed. Refresh and try again.");
+      const note = `Not applicable: ${input.reason}`;
+      await repo.updateFiling(id, { status: "not_applicable", notes: (f.notes ? `${f.notes}\n${note}` : note).slice(0, 1000) }, conn);
+      await mirrorFiling(id, conn);
+      await recordAudit(actor, { action: "Filing updated", entityType: "ComplianceFiling", entityId: id, clientId, details: `${describe(f.rule_code).rule_name} ${f.period_label}: ${STATUS_LABEL[f.status]} → ${STATUS_LABEL.not_applicable} (no longer applies: ${input.reason})` }, conn);
+    }
+  });
+  return getClientSettings(actor, clientId);
 }
 
 /** Saves the client's compliance fields and rule overrides, then regenerates their filings. */
@@ -270,7 +318,7 @@ export async function saveClientSettings(actor: AuthUser, clientId: number, inpu
 // ── Client portal ──
 
 export async function clientView(clientId: number) {
-  const rows = await repo.clientFilings(clientId);
+  const rows = await repo.clientFilings(clientId, today());
   return { items: rows.map(toView) };
 }
 
@@ -291,7 +339,7 @@ export async function clientFile(actor: AuthUser, clientId: number, id: number, 
 
 /** Firm-wide counts (admin dashboard). */
 export async function firmCounts() {
-  const s = await repo.summary({ sql: "1 = 1", params: [] }, { sql: "1 = 1", params: [] });
+  const s = await repo.summary({ sql: "1 = 1", params: [] }, { sql: "1 = 1", params: [] }, today());
   const n = (v: string | undefined) => Number(v ?? 0);
   return { overdue: n(s?.overdue), week: n(s?.week), waiting: n(s?.waiting), unassigned: n(s?.unassigned), filed_month: n(s?.filed_month) };
 }

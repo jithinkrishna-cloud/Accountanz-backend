@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { optionalText } from "../../utils/zod-helpers.js";
+import { todayIst } from "../timesheets/timesheet.guard.js";
 
 const STATUSES = ["upcoming", "in_progress", "waiting_client", "filed", "not_applicable"] as const;
 const REG = z.enum(["not_registered", "applied", "registered"]).nullable();
@@ -35,7 +36,7 @@ export type FilingUpdateInput = z.infer<typeof filingUpdateSchema>;
 
 export const fileSchema = z.object({
   acknowledgement_no: z.string().trim().min(3, "Enter the acknowledgement / ARN number").max(80),
-  filed_on: z.iso.date("Pick the filing date").refine((d) => d <= new Date().toISOString().slice(0, 10), "Filing date can't be in the future"),
+  filed_on: z.iso.date("Pick the filing date").refine((d) => d <= todayIst(), "Filing date can't be in the future"),
   amount_paid: z.coerce.number().min(0).max(9_999_999_999).nullable().optional(),
   notes: optionalText(1000),
   /** Required when no proof file is attached: why it isn't available yet. */
@@ -45,7 +46,7 @@ export const fileSchema = z.object({
 /** "Waiting on client" with a document request. Due date defaults to 5 days before the filing. */
 export const requestDocumentsSchema = z.object({
   description: z.string().trim().min(3, "Describe what you need").max(500),
-  due_date: z.iso.date("Pick a date").refine((d) => d >= new Date().toISOString().slice(0, 10), "Pick today or later").nullable().optional(),
+  due_date: z.iso.date("Pick a date").refine((d) => d >= todayIst(), "Pick today or later").nullable().optional(),
 });
 export type RequestDocumentsInput = z.infer<typeof requestDocumentsSchema>;
 export type FileInput = z.infer<typeof fileSchema>;
@@ -70,3 +71,10 @@ export const settingsSchema = z.object({
     .max(50),
 });
 export type SettingsInput = z.infer<typeof settingsSchema>;
+
+/** Close open filings of filing types that no longer apply (e.g. GST registration removed). */
+export const closeStaleSchema = z.object({
+  filing_ids: z.array(z.number().int().positive()).min(1, "Pick at least one filing").max(200),
+  reason: z.string().trim().min(3, "Say why they don't apply").max(255),
+});
+export type CloseStaleInput = z.infer<typeof closeStaleSchema>;

@@ -7,6 +7,7 @@ import { recordAudit } from "../audit/audit.service.js";
 import * as clientRepo from "../clients/client.repository.js";
 import { lockClientForTeamChange, onClientTeamChanged } from "../projects/client-space-hooks.js";
 import * as repo from "./assignment.repository.js";
+import { refreshClientCompliance } from "../compliance/compliance.refresh.js";
 import type { AssignmentInput, AssignmentListQuery, AssignmentUpdateInput } from "./assignment.validation.js";
 
 const fieldError = (field: string, message: string) => new AppError("VALIDATION_ERROR", message, { fieldErrors: { [field]: [message] } });
@@ -67,11 +68,12 @@ export async function createAssignment(actor: AuthUser, input: AssignmentInput) 
     await onClientTeamChanged(actor, input.client_id, conn);
     return newId;
   });
+  await refreshClientCompliance(input.client_id); // filings move off anyone who left the team
   return getAssignment(id);
 }
 
 export async function updateAssignment(actor: AuthUser, id: number, input: AssignmentUpdateInput) {
-  await withTransaction(async (conn) => {
+  const clientId = await withTransaction(async (conn) => {
     const a = await repo.lockAssignment(id, conn);
     if (!a) throw AppError.notFound("Assignment");
     if (a.status === "ended") throw AppError.conflict("An ended assignment can't be changed");
@@ -82,7 +84,9 @@ export async function updateAssignment(actor: AuthUser, id: number, input: Assig
       input.valid_to !== undefined && `end date ${input.valid_to ?? "open"}`,
     ].filter(Boolean);
     await recordAudit(actor, { action: "Assignment updated", entityType: "Assignment", entityId: id, clientId: a.client_id, details: parts.join(", ") }, conn);
+    return a.client_id;
   });
+  await refreshClientCompliance(clientId);
   return getAssignment(id);
 }
 
@@ -98,17 +102,20 @@ export async function endAllForUser(actor: AuthUser, userId: number, reason: str
     await recordAudit(actor, { action: "Assignment ended", entityType: "Assignment", entityId: a.id, clientId: a.client_id, details: `${humanize(a.team_role)} · ${reason}` }, conn);
     await onClientTeamChanged(actor, a.client_id, conn);
   }
-  return active.length;
+  // The caller refreshes these clients' compliance filings once its transaction has committed.
+  return { count: active.length, clientIds: [...new Set(active.map((a) => a.client_id))] };
 }
 
 export async function endAssignment(actor: AuthUser, id: number) {
-  await withTransaction(async (conn) => {
+  const clientId = await withTransaction(async (conn) => {
     const a = await repo.lockAssignment(id, conn);
     if (!a) throw AppError.notFound("Assignment");
     if (a.status === "ended") throw AppError.conflict("This assignment has already ended");
     await repo.endAssignment(id, null, conn);
     await recordAudit(actor, { action: "Assignment ended", entityType: "Assignment", entityId: id, clientId: a.client_id, details: humanize(a.team_role) }, conn);
     await onClientTeamChanged(actor, a.client_id, conn);
+    return a.client_id;
   });
+  await refreshClientCompliance(clientId); // their open filings move to whoever now holds the role
   return getAssignment(id);
 }
