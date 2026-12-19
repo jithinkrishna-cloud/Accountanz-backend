@@ -55,7 +55,7 @@ export async function markPaid(actor: AuthUser, id: number, reference: string | 
     const p = await repo.findPayout(id, conn);
     if (!p) throw AppError.notFound("Payout");
     if (p.status !== "approved") throw AppError.conflict("Approve the payout before marking it paid");
-    await repo.markPaid(id, reference, conn);
+    await repo.markPaid(id, reference, todayIst(), conn);
     await recordAudit(actor, { action: "Payout paid", entityType: "AccountantPayout", entityId: id, details: `${p.email} · ${rupees(p.amount)}` }, conn);
   });
   void notifyPayoutDecided(id, "paid");
@@ -78,6 +78,6 @@ export async function setMinimum(actor: AuthUser, amount: number) {
   await withTransaction(async (conn) => {
     const { minimum } = await getPayoutSettings(conn);
     await setPayoutMinimum(amount, conn);
-    await recordAudit(actor, { action: "Payout minimum changed", entityType: "AppSettings", entityId: 1, details: `${rupees(minimum)} → ${rupees(amount)}` }, conn);
+    await recordAudit(actor, { action: "Payout minimum changed", entityType: "AccountantPayout", entityId: "minimum", details: `${rupees(minimum)} → ${rupees(amount)}` }, conn);
   });
 }

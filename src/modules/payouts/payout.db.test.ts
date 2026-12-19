@@ -202,7 +202,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("accountant payout requests (r
       await admin.markPaid(adminActor(), p.id, "UTR1");
       const row = await statusOf(p.id);
       expect(row.status).toBe("paid");
-      expect(row.paid_date).not.toBeNull();
+      expect(String(row.paid_date).slice(0, 10)).toBe(today);
+      expect((await admin.getPayouts()).summary.paid_this_month).toBeGreaterThanOrEqual(2400);
     });
 
     it("reject works on requested and approved, and unlocks the time", async () => {
@@ -235,6 +236,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("accountant payout requests (r
         expect((await admin.getPayouts()).minimum).toBe(5000);
       } finally {
         await admin.setMinimum(adminActor(), before);
+        await execute(`DELETE FROM audit_logs WHERE actor_id = ? AND action = 'Payout minimum changed'`, [userIds[0]]);
       }
     });
 

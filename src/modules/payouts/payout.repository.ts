@@ -99,8 +99,8 @@ export async function approvePayout(id: number, approvedBy: number, conn: PoolCo
   await execute(`UPDATE accountant_payouts SET status = 'approved', approved_by = ?, decided_by = ?, decided_at = NOW() WHERE id = ? AND status = 'requested'`, [approvedBy, approvedBy, id], conn);
 }
 
-export async function markPaid(id: number, reference: string | null, conn: PoolConnection) {
-  await execute(`UPDATE accountant_payouts SET status = 'paid', paid_date = CURDATE(), reference = ? WHERE id = ?`, [reference, id], conn);
+export async function markPaid(id: number, reference: string | null, paidDate: string, conn: PoolConnection) {
+  await execute(`UPDATE accountant_payouts SET status = 'paid', paid_date = ?, reference = ? WHERE id = ?`, [paidDate, reference, id], conn);
 }
 
 export async function rejectPayout(id: number, reason: string, decidedBy: number, conn: PoolConnection) {
