@@ -54,7 +54,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("timesheets (real DB)", () => 
   afterAll(async () => {
     server?.close();
     await execute(`DELETE FROM accountant_payouts WHERE user_id IN (?, ?)`, [me, other]);
-    await execute(`DELETE FROM project_spaces WHERE space_key = 'ZZTS'`);
+    await execute(`DELETE FROM project_spaces WHERE space_key IN ('ZZTS', 'ZZPY')`);
     await execute(`DELETE FROM clients WHERE id = ?`, [clientId]); // tasks and work logs cascade
     await execute(`DELETE FROM audit_logs WHERE actor_id IN (?, ?, ?)`, [me, other, admin]).catch(() => undefined);
     await execute(`DELETE FROM users WHERE email LIKE ?`, [`${tag}%`]);
@@ -91,13 +91,42 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("timesheets (real DB)", () => 
     expect((await myWeek()).total).toBe(45);
   });
 
-  it("locks the month once the payout is approved", async () => {
-    await execute(`INSERT INTO accountant_payouts (user_id, period, minutes, hourly_rate, amount, status) VALUES (?, ?, 45, 100, 75, 'approved')`, [me, period]);
+  it("locks an entry once it is in a payout request", async () => {
     const [entry] = (await myWeek()).rows[0]!.entries;
-    expect(entry!.locked).toBe(true);
-    expect((await add(15)).status).toBe(409);
+    const payoutId = (await execute(`INSERT INTO accountant_payouts (user_id, minutes, hourly_rate, amount, status) VALUES (?, 45, 100, 75, 'requested')`, [me])).insertId;
+    await execute(`UPDATE work_logs SET payout_id = ? WHERE id = ?`, [payoutId, entry!.id]);
+    expect((await myWeek()).rows[0]!.entries.find((e) => e.id === entry!.id)!.locked).toBe(true);
     expect((await call(me, `/team/timesheet/entries/${entry!.id}`, { method: "PATCH", body: { minutes: 50 } })).status).toBe(409);
     expect((await call(me, `/team/timesheet/entries/${entry!.id}`, { method: "DELETE" })).status).toBe(409);
+    // Another entry on the same day, not in the request, is still free to change.
+    expect((await add(15)).status).toBe(204);
+    const free = (await myWeek()).rows[0]!.entries.find((e) => e.id !== entry!.id)!;
+    expect(free.locked).toBe(false);
+    expect((await call(me, `/team/timesheet/entries/${free.id}`, { method: "PATCH", body: { minutes: 20 } })).status).toBe(204);
+    expect((await call(me, `/team/timesheet/entries/${free.id}`, { method: "DELETE" })).status).toBe(204);
+    await execute(`UPDATE work_logs SET payout_id = NULL WHERE id = ?`, [entry!.id]);
+    await execute(`DELETE FROM accountant_payouts WHERE user_id = ?`, [me]);
+  });
+
+  it("refuses time before the payout start date", async () => {
+    const res = await add(30, "2026-11-30");
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error?: { details?: { fieldErrors?: { logged_on?: string[] } } }; fieldErrors?: { logged_on?: string[] } };
+    expect(JSON.stringify(body)).toContain("Time before 1 Dec 2026 is already settled and can't be added.");
+    expect(JSON.stringify(body)).toContain("logged_on");
+  });
+
+  it("refuses deleting stamped workspace time", async () => {
+    const space = (await execute(`INSERT INTO project_spaces (space_key, name, template) VALUES ('ZZPY', ?, 'kanban')`, [tag])).insertId;
+    await execute(`INSERT INTO project_space_members (space_id, user_id, role) VALUES (?, ?, 'member')`, [space, me]);
+    const status = (await execute(`INSERT INTO project_statuses (space_id, name, category, position) VALUES (?, 'To do', 'todo', 0)`, [space])).insertId;
+    const item = (await execute(`INSERT INTO project_items (space_id, number, title, status_id) VALUES (?, 1, 'Stamped', ?)`, [space, status])).insertId;
+    const payoutId = (await execute(`INSERT INTO accountant_payouts (user_id, minutes, hourly_rate, amount, status) VALUES (?, 10, 100, 17, 'requested')`, [me])).insertId;
+    const log = (await execute(`INSERT INTO project_item_worklogs (item_id, user_id, minutes, work_date, payout_id) VALUES (?, ?, 10, ?, ?)`, [item, me, today, payoutId])).insertId;
+    const free = (await execute(`INSERT INTO project_item_worklogs (item_id, user_id, minutes, work_date) VALUES (?, ?, 10, ?)`, [item, me, today])).insertId;
+    expect((await call(me, `/projects/ZZPY/items/1/worklogs/${log}`, { method: "DELETE" })).status).toBe(409);
+    expect((await call(me, `/projects/ZZPY/items/1/worklogs/${free}`, { method: "DELETE" })).status).toBe(200);
+    await execute(`DELETE FROM project_spaces WHERE id = ?`, [space]);
     await execute(`DELETE FROM accountant_payouts WHERE user_id = ?`, [me]);
   });
 

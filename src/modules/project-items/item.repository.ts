@@ -205,8 +205,8 @@ export const listWorklogs = (itemId: number) =>
   );
 
 export const findWorklog = (itemId: number, id: number) =>
-  queryOne<{ id: number; user_id: number | null; minutes: number; work_date: string }>(
-    `SELECT id, user_id, minutes, DATE_FORMAT(work_date, '%Y-%m-%d') AS work_date FROM project_item_worklogs WHERE item_id = ? AND id = ?`,
+  queryOne<{ id: number; user_id: number | null; minutes: number; work_date: string; payout_id: number | null }>(
+    `SELECT id, user_id, minutes, DATE_FORMAT(work_date, '%Y-%m-%d') AS work_date, payout_id FROM project_item_worklogs WHERE item_id = ? AND id = ?`,
     [itemId, id],
   );
 

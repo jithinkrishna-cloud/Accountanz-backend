@@ -5,9 +5,8 @@ import { ACCOUNTANT_ROLES } from "../../types/auth.types.js";
 type Db = PoolConnection | typeof pool;
 
 const CLIENT_NAME = "COALESCE(c.trade_name, c.legal_name)";
-/** A payout that is approved or paid fixes that month's hours for that person. */
-const LOCKED_SQL = `EXISTS (SELECT 1 FROM accountant_payouts po
-                            WHERE po.user_id = w.user_id AND po.period = DATE_FORMAT(w.logged_on, '%Y-%m') AND po.status IN ('approved', 'paid'))`;
+/** Time is fixed once it is in a payout request, or dated before the payout start date (already settled). */
+const LOCKED_SQL = `(w.payout_id IS NOT NULL OR w.logged_on < (SELECT payout_start_date FROM app_settings WHERE id = 1))`;
 
 export interface TimeEntryRow {
   source: "task" | "workspace";
@@ -117,27 +116,18 @@ export interface EntryRecord {
   minutes: number;
   note: string | null;
   logged_on: string;
+  payout_id: number | null;
   title: string;
   client_id: number;
 }
 
 export const findEntry = (id: number, conn?: PoolConnection) =>
   queryOne<EntryRecord>(
-    `SELECT w.id, w.task_id, w.user_id, w.minutes, w.note, DATE_FORMAT(w.logged_on, '%Y-%m-%d') AS logged_on, t.title, t.client_id
+    `SELECT w.id, w.task_id, w.user_id, w.minutes, w.note, DATE_FORMAT(w.logged_on, '%Y-%m-%d') AS logged_on, w.payout_id, t.title, t.client_id
        FROM work_logs w JOIN tasks t ON t.id = w.task_id WHERE w.id = ?${conn ? " FOR UPDATE" : ""}`,
     [id],
     conn,
   );
-
-/** True when this person's payout for the month (YYYY-MM) is approved or paid. */
-export async function isMonthLocked(userId: number, period: string, db: Db = pool) {
-  const r = await queryOne<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM accountant_payouts WHERE user_id = ? AND period = ? AND status IN ('approved', 'paid')`,
-    [userId, period],
-    db,
-  );
-  return Number(r?.n ?? 0) > 0;
-}
 
 /** Everything the person logged that day (tasks and workspace), optionally leaving out one task entry being edited. */
 export async function dayTotal(userId: number, date: string, excludeEntryId: number | null, db: Db = pool) {

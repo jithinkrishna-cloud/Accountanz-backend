@@ -4,13 +4,13 @@ import { AppError } from "../../utils/app-error.js";
 import { isAdmin } from "../access/client-access.js";
 import { recordAudit } from "../audit/audit.service.js";
 import { logWork } from "../tasks/task.service.js";
-import { assertCanLogTime, assertMonthOpen, todayIst } from "./timesheet.guard.js";
+import { assertCanLogTime, assertEntryOpen, todayIst } from "./timesheet.guard.js";
 import * as repo from "./timesheet.repository.js";
 import type { CreateEntryInput, EffortQuery, UpdateEntryInput, WeekQuery } from "./timesheet.validation.js";
 
 /**
  * Weekly timesheets and effort by client: internal effort tracking only. Nothing here bills a client; task time also
- * feeds the accountant payout run, which is why entries lock once that month's payout is approved.
+ * feeds the accountant payout run, which is why entries lock once they are in a payout request.
  */
 
 const DAY_MS = 86_400_000;
@@ -129,7 +129,7 @@ export async function updateEntry(actor: AuthUser, id: number, input: UpdateEntr
   await withTransaction(async (conn) => {
     const entry = await ownEntry(actor, id, conn);
     const next = { minutes: input.minutes ?? entry.minutes, note: input.note === undefined ? entry.note : input.note, logged_on: input.logged_on ?? entry.logged_on };
-    await assertMonthOpen(actor.id, entry.logged_on, conn);
+    await assertEntryOpen({ payout_id: entry.payout_id, date: entry.logged_on }, conn);
     await assertCanLogTime(actor.id, next.logged_on, next.minutes, entry.id, conn);
     await repo.updateEntry(id, next, conn);
     const what = [
@@ -144,7 +144,7 @@ export async function updateEntry(actor: AuthUser, id: number, input: UpdateEntr
 export async function deleteEntry(actor: AuthUser, id: number) {
   await withTransaction(async (conn) => {
     const entry = await ownEntry(actor, id, conn);
-    await assertMonthOpen(actor.id, entry.logged_on, conn);
+    await assertEntryOpen({ payout_id: entry.payout_id, date: entry.logged_on }, conn);
     await repo.deleteEntry(id, conn);
     await recordAudit(actor, { action: "Time entry deleted", entityType: "Task", entityId: entry.task_id, clientId: entry.client_id, details: `${entry.title}: ${entry.minutes} min on ${entry.logged_on}` }, conn);
   });

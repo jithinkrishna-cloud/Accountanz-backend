@@ -5,7 +5,7 @@ import { AppError } from "../../utils/app-error.js";
 import { formatMinutes } from "../../utils/duration.js";
 import { deleteFile, openFile, saveFile } from "../../utils/file-storage.js";
 import { requireLinkableClient } from "../access/client-access.js";
-import { assertCanLogTime, assertMonthOpen, todayIst } from "../timesheets/timesheet.guard.js";
+import { assertCanLogTime, assertEntryOpen, todayIst } from "../timesheets/timesheet.guard.js";
 import type { SpaceContext } from "../projects/project.types.js";
 import * as repo from "./item.repository.js";
 import { applySourceFields, applySourceStatus, isLinked } from "./item.source-actions.js";
@@ -243,8 +243,8 @@ export async function getWorklogs(space: SpaceContext, number: number) {
 }
 
 /**
- * Any member can log their own time; it shows in the item's history. It is paid in the accountant payout run, so it
- * follows the same rules as task time: not in the future, at most 24 hours a day, and not in a month already approved.
+ * Any member can log their own time; it shows in the item's history. It counts towards the accountant's payout, so it
+ * follows the same rules as task time: not in the future, at most 24 hours a day, and not before the payout start date.
  */
 export async function addWorklog(actor: AuthUser, space: SpaceContext, number: number, input: WorklogInput) {
   if (input.work_date > todayIst()) throw fieldError("work_date", "You can't log time in the future");
@@ -264,7 +264,7 @@ export async function deleteWorklog(actor: AuthUser, space: SpaceContext, number
   if (!w) throw AppError.notFound("Work log");
   if (w.user_id !== actor.id && space.role !== "admin") throw AppError.forbidden("Only the person who logged it or a space Administrator can remove this");
   await withTransaction(async (conn) => {
-    if (w.user_id) await assertMonthOpen(w.user_id, w.work_date, conn);
+    await assertEntryOpen({ payout_id: w.payout_id, date: w.work_date }, conn);
     await repo.deleteWorklog(id, conn);
     await repo.logActivity(item.id, actor.id, "removed work log", "time spent", formatMinutes(w.minutes), null, conn);
   });
