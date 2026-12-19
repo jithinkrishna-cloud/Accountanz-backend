@@ -8,11 +8,11 @@ import { todayIst } from "../timesheets/timesheet.guard.js";
 import * as repo from "./payout.repository.js";
 import type { Eligibility, MyEarnings, PayoutRow } from "./payout.types.js";
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+export const round2 = (n: number) => Math.round(n * 100) / 100;
 const rupees = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 /** Why an accountant can't request a payout right now, in the order they should fix it; null reason when they can. */
-function eligibility(p: repo.EarningsProfile | null, amount: number, minimum: number, openRequest: boolean): Eligibility {
+export function eligibility(p: repo.EarningsProfile | null, amount: number, minimum: number, openRequest: boolean): Eligibility {
   const no = (reason: string): Eligibility => ({ can_request: false, reason });
   if (p?.verification_status !== "verified") return no("Not verified yet");
   if (!p.hourly_rate || p.hourly_rate <= 0) return no("No hourly rate set");

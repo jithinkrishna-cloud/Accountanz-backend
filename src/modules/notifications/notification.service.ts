@@ -284,6 +284,26 @@ export const notifyPayoutRequested = (payoutId: number) =>
     }
   });
 
+/** An admin approved, paid or rejected an accountant's payout request: the accountant hears so. */
+export const notifyPayoutDecided = (payoutId: number, decision: "approved" | "paid" | "rejected") =>
+  safely("payout-decided", async () => {
+    const p = await repo.findPayoutDecision(payoutId);
+    if (!p || p.status !== decision) return;
+    const amount = `₹${Number(p.amount).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+    const verb = decision === "approved" ? "approved" : decision === "paid" ? "paid" : "rejected";
+    const title = `Payout ${verb}: ${amount}`;
+    const extra = decision === "rejected" && p.rejected_reason ? ` Reason: ${p.rejected_reason}` : decision === "approved" ? " It will be paid soon." : "";
+    await notifyInApp([p.user_id], { event: `payout-${decision}/${payoutId}`, category: "billing", title, body: p.rejected_reason && decision === "rejected" ? p.rejected_reason : amount, link: "/team/earnings" });
+    const text = `Hi ${p.full_name},\n\nYour payout request of ${amount} was ${verb}.${extra}\nSee Earnings in your portal.`;
+    await sendMail({
+      to: p.email,
+      subject: title,
+      html: `<p>Hi ${p.full_name},</p><p>Your payout request of <strong>${amount}</strong> was <strong>${verb}</strong>.${extra.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p><p>See <strong>Earnings</strong> in your portal.</p>`,
+      text,
+      idempotencyKey: `payout-${decision}/${payoutId}/${p.email}`,
+    });
+  });
+
 /** An accountant submitted a registration: every admin hears so someone can approve it. */
 export const notifyAccountantRegistrationPending = (d: { userId: number; name: string; email: string; role: string }) =>
   safely("accountant-registration-pending", async () => {

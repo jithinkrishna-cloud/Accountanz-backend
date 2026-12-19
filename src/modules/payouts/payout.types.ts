@@ -6,7 +6,7 @@ export interface PayoutRow {
   user_id: number;
   full_name: string;
   email: string;
-  period: string;
+  period: string | null;
   minutes: number;
   hourly_rate: number;
   amount: number;
@@ -35,21 +35,19 @@ export interface MyEarnings {
   history: PayoutRow[];
 }
 
-export interface PayoutSummary {
-  payable: number;
-  paid: number;
-  logged_minutes: number;
+export interface AccountantBalance {
+  user_id: number;
+  full_name: string;
+  unpaid_minutes: number;
+  hourly_rate: number | null;
+  unpaid_amount: number;
+  eligibility: Eligibility;
 }
 
-export interface RunResult {
-  period: string;
-  created: number;
-  refreshed: number;
-  payable: number;
-  /** Accountants with logged time who were left out because they aren't verified. */
-  skipped_unverified: string[];
-  /** Accountants with logged time who were left out because they have no hourly rate. */
-  skipped_no_rate: string[];
-  /** Accountants whose draft was removed: no time left, or no longer verified or rated. */
-  removed: string[];
+export interface AdminPayouts {
+  requests: PayoutRow[];
+  history: PayoutRow[];
+  balances: AccountantBalance[];
+  summary: { requested: number; approved: number; paid_this_month: number };
+  minimum: number;
 }

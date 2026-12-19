@@ -2,12 +2,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AuthUser } from "../../types/auth.types.js";
 
 // Requesting a payout notifies every real admin in the dev database; keep that out of the test.
-vi.mock("../notifications/notification.service.js", () => ({ notifyPayoutRequested: vi.fn() }));
+vi.mock("../notifications/notification.service.js", () => ({ notifyPayoutRequested: vi.fn(), notifyPayoutDecided: vi.fn() }));
 
 const { AppError } = await import("../../utils/app-error.js");
 const { pool, execute, query, queryOne } = await import("../../database/connection.js");
 const repo = await import("./payout.repository.js");
 const earnings = await import("./earnings.service.js");
+const admin = await import("./payout.service.js");
 const { todayIst } = await import("../timesheets/timesheet.guard.js");
 
 /**
@@ -173,5 +174,82 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("accountant payout requests (r
     expect(all.find((r) => r.user_id === a)?.minutes).toBe(60);
     await expect(earnings.getMyEarnings(e)).rejects.toMatchObject({ status: 403 });
     await expect(earnings.requestPayout(actorOf(e))).rejects.toMatchObject({ status: 403 });
+  });
+
+  describe("admin review", () => {
+    const adminActor = () => actorOf(userIds[0]!);
+    const statusOf = async (id: number) => (await queryOne<{ status: string; amount: number; decided_by: number | null; rejected_reason: string | null; paid_date: string | null }>(`SELECT status, amount, decided_by, rejected_reason, paid_date FROM accountant_payouts WHERE id = ?`, [id]))!;
+
+    it("approve keeps the requested amount even after a rate change", async () => {
+      const u = await makeAccountant();
+      await logTask(u, 240);
+      const p = await earnings.requestPayout(actorOf(u));
+      await execute(`UPDATE staff_profiles SET hourly_rate = 700 WHERE user_id = ?`, [u]);
+      await admin.approve(adminActor(), p.id);
+      const row = await statusOf(p.id);
+      expect(row.status).toBe("approved");
+      expect(Number(row.amount)).toBe(2400);
+      expect(row.decided_by).toBe(userIds[0]);
+      await expect(admin.approve(adminActor(), p.id)).rejects.toMatchObject({ status: 409 });
+    });
+
+    it("mark paid needs approval first", async () => {
+      const u = await makeAccountant();
+      await logTask(u, 240);
+      const p = await earnings.requestPayout(actorOf(u));
+      await expect(admin.markPaid(adminActor(), p.id, "UTR1")).rejects.toMatchObject({ status: 409 });
+      await admin.approve(adminActor(), p.id);
+      await admin.markPaid(adminActor(), p.id, "UTR1");
+      const row = await statusOf(p.id);
+      expect(row.status).toBe("paid");
+      expect(row.paid_date).not.toBeNull();
+    });
+
+    it("reject works on requested and approved, and unlocks the time", async () => {
+      for (const approveFirst of [false, true]) {
+        const u = await makeAccountant();
+        await logTask(u, 240);
+        await logSpace(u, 60);
+        const p = await earnings.requestPayout(actorOf(u));
+        if (approveFirst) await admin.approve(adminActor(), p.id);
+        await admin.reject(adminActor(), p.id, "Hours look wrong");
+        expect(await statusOf(p.id)).toMatchObject({ status: "rejected", rejected_reason: "Hours look wrong" });
+        expect((await stamps(u)).every((r) => r.payout_id === null)).toBe(true);
+        await expect(admin.reject(adminActor(), p.id, "Again")).rejects.toMatchObject({ status: 409 });
+      }
+      const u = await makeAccountant();
+      await logTask(u, 240);
+      const p = await earnings.requestPayout(actorOf(u));
+      await admin.approve(adminActor(), p.id);
+      await admin.markPaid(adminActor(), p.id, null);
+      await expect(admin.reject(adminActor(), p.id, "Too late")).rejects.toMatchObject({ status: 409 });
+    });
+
+    it("minimum change is used straight away", async () => {
+      const u = await makeAccountant();
+      await logTask(u, 60);
+      const before = (await admin.getPayouts()).minimum;
+      try {
+        await admin.setMinimum(adminActor(), 5000);
+        expect((await earnings.getMyEarnings(u)).eligibility.reason).toBe("₹4,400 more to go");
+        expect((await admin.getPayouts()).minimum).toBe(5000);
+      } finally {
+        await admin.setMinimum(adminActor(), before);
+      }
+    });
+
+    it("balances list every active accountant", async () => {
+      const a = await makeAccountant();
+      const b = await makeAccountant({ rate: null });
+      const c = await makeAccountant();
+      await logTask(a, 240);
+      await logTask(b, 60);
+      const r = await admin.getPayouts();
+      const mine = r.balances.filter((x) => [a, b, c].includes(x.user_id));
+      expect(mine.map((x) => x.user_id)).toEqual([a, b, c]);
+      expect(mine[0]).toMatchObject({ unpaid_minutes: 240, unpaid_amount: 2400, eligibility: { can_request: true, reason: null } });
+      expect(mine[1]).toMatchObject({ unpaid_minutes: 60, unpaid_amount: 0, eligibility: { reason: "No hourly rate set" } });
+      expect(mine[2]).toMatchObject({ unpaid_minutes: 0, unpaid_amount: 0, eligibility: { reason: "₹2,000 more to go" } });
+    });
   });
 });
