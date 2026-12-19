@@ -14,14 +14,24 @@ export const listPayouts = (period: string) => query<PayoutRow>(`${SELECT} WHERE
 export const findPayout = (id: number, conn?: PoolConnection) =>
   queryOne<PayoutRow>(`${SELECT} WHERE po.id = ?${conn ? " FOR UPDATE" : ""}`, [id], conn);
 
-/** Payable = draft + approved; paid = paid; logged = every accountant's work-log minutes in the period. */
+/**
+ * Every accountant's paid time in the month: task time and workspace time, one row per entry. Dates are compared as a
+ * range so the (user_id, date) indexes are used.
+ */
+const ACCOUNTANT_TIME = `
+  SELECT w.user_id, w.minutes FROM work_logs w WHERE w.logged_on BETWEEN ? AND LAST_DAY(?)
+  UNION ALL
+  SELECT pw.user_id, pw.minutes FROM project_item_worklogs pw WHERE pw.user_id IS NOT NULL AND pw.work_date BETWEEN ? AND LAST_DAY(?)`;
+const timeParams = (period: string) => Array(4).fill(`${period}-01`) as string[];
+
+/** Payable = draft + approved; paid = paid; logged = every accountant's task and workspace minutes in the period. */
 export async function payoutSummary(period: string): Promise<PayoutSummary> {
   return (await queryOne<PayoutSummary>(
     `SELECT (SELECT COALESCE(SUM(amount), 0) FROM accountant_payouts WHERE period = ? AND status IN ('draft', 'approved')) AS payable,
             (SELECT COALESCE(SUM(amount), 0) FROM accountant_payouts WHERE period = ? AND status = 'paid') AS paid,
-            (SELECT COALESCE(SUM(w.minutes), 0) FROM work_logs w JOIN staff_profiles sp ON sp.user_id = w.user_id
-              WHERE sp.staff_type = 'accountant' AND DATE_FORMAT(w.logged_on, '%Y-%m') = ?) AS logged_minutes`,
-    [period, period, period],
+            (SELECT COALESCE(SUM(t.minutes), 0) FROM (${ACCOUNTANT_TIME}) t JOIN staff_profiles sp ON sp.user_id = t.user_id
+              WHERE sp.staff_type = 'accountant') AS logged_minutes`,
+    [period, period, ...timeParams(period)],
   ))!;
 }
 
@@ -36,21 +46,32 @@ export async function payableTotal(period: string, conn: PoolConnection) {
   );
 }
 
-/** Logged minutes per accountant for the period, with their current hourly rate and verification. */
-export function loggedMinutesByAccountant(period: string, conn: PoolConnection) {
-  return query<{ user_id: number; full_name: string; minutes: number; hourly_rate: number | null; verification_status: string }>(
-    `SELECT w.user_id, u.full_name, SUM(w.minutes) AS minutes, sp.hourly_rate, sp.verification_status
-       FROM work_logs w JOIN staff_profiles sp ON sp.user_id = w.user_id JOIN users u ON u.id = w.user_id
-      WHERE sp.staff_type = 'accountant' AND w.logged_on BETWEEN ? AND LAST_DAY(?)
-      GROUP BY w.user_id, u.full_name, sp.hourly_rate, sp.verification_status`,
-    [`${period}-01`, `${period}-01`],
+export interface LoggedTime {
+  user_id: number;
+  full_name: string;
+  minutes: number;
+  hourly_rate: number | null;
+  verification_status: string | null;
+}
+
+/**
+ * Task + workspace minutes per accountant for the period, with their current hourly rate and verification.
+ * With userId, just that person (no row when they logged nothing).
+ */
+export function loggedMinutesByAccountant(period: string, conn: PoolConnection, userId?: number) {
+  return query<LoggedTime>(
+    `SELECT t.user_id, u.full_name, CAST(SUM(t.minutes) AS UNSIGNED) AS minutes, sp.hourly_rate, sp.verification_status
+       FROM (${ACCOUNTANT_TIME}) t JOIN staff_profiles sp ON sp.user_id = t.user_id JOIN users u ON u.id = t.user_id
+      WHERE sp.staff_type = 'accountant'${userId ? " AND t.user_id = ?" : ""}
+      GROUP BY t.user_id, u.full_name, sp.hourly_rate, sp.verification_status`,
+    userId ? [...timeParams(period), userId] : timeParams(period),
     conn,
   );
 }
 
 export function existingPayouts(period: string, conn: PoolConnection) {
-  return query<{ id: number; user_id: number; status: string }>(
-    `SELECT id, user_id, status FROM accountant_payouts WHERE period = ? FOR UPDATE`,
+  return query<{ id: number; user_id: number; full_name: string; status: string }>(
+    `SELECT po.id, po.user_id, u.full_name, po.status FROM accountant_payouts po JOIN users u ON u.id = po.user_id WHERE po.period = ? FOR UPDATE`,
     [period],
     conn,
   );
@@ -66,6 +87,11 @@ export async function insertPayout(p: { userId: number; period: string; minutes:
 
 export async function refreshDraft(id: number, minutes: number, rate: number, amount: number, conn: PoolConnection) {
   await execute(`UPDATE accountant_payouts SET minutes = ?, hourly_rate = ?, amount = ? WHERE id = ? AND status = 'draft'`, [minutes, rate, amount, id], conn);
+}
+
+/** Drafts are never paid, so a draft that no longer applies is removed rather than left in the payable total. */
+export async function deleteDraft(id: number, conn: PoolConnection) {
+  await execute(`DELETE FROM accountant_payouts WHERE id = ? AND status = 'draft'`, [id], conn);
 }
 
 export async function approvePayout(id: number, approvedBy: number, conn: PoolConnection) {

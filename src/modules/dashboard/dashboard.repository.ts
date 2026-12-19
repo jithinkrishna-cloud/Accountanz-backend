@@ -49,16 +49,22 @@ export async function revenue(period: string) {
   ))!;
 }
 
-/** Clients whose current-period tasks are under half approved. */
-export function behindOnClosing(period: string) {
-  return query<{ client_id: number; client_name: string; approved: number; total: number }>(
+/**
+ * Month-end closing progress of every active client for the period, least approved first.
+ * Clients without any task for the period come last with total = 0.
+ */
+export async function closingProgress(period: string) {
+  const rows = await query<{ client_id: number; client_name: string; approved: number; in_review: number; total: number }>(
     `SELECT c.id AS client_id, COALESCE(c.trade_name, c.legal_name) AS client_name,
-            SUM(t.status = 'approved') AS approved, COUNT(*) AS total
-       FROM tasks t JOIN clients c ON c.id = t.client_id
-      WHERE t.period = ? AND c.status = 'active'
+            COALESCE(SUM(t.status = 'approved'), 0) AS approved,
+            COALESCE(SUM(t.status = 'submitted'), 0) AS in_review,
+            COUNT(t.id) AS total
+       FROM clients c
+       LEFT JOIN tasks t ON t.client_id = c.id AND t.period = ?
+      WHERE c.status = 'active'
       GROUP BY c.id, client_name
-     HAVING SUM(t.status = 'approved') < COUNT(*) / 2
-      ORDER BY SUM(t.status = 'approved') / COUNT(*)`,
+      ORDER BY COUNT(t.id) = 0, COALESCE(SUM(t.status = 'approved'), 0) / NULLIF(COUNT(t.id), 0), client_name`,
     [period],
   );
+  return rows.map((r) => ({ ...r, approved: Number(r.approved), in_review: Number(r.in_review), total: Number(r.total) }));
 }

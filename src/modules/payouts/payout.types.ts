@@ -30,4 +30,8 @@ export interface RunResult {
   payable: number;
   /** Accountants with logged time who were left out because they aren't verified. */
   skipped_unverified: string[];
+  /** Accountants with logged time who were left out because they have no hourly rate. */
+  skipped_no_rate: string[];
+  /** Accountants whose draft was removed: no time left, or no longer verified or rated. */
+  removed: string[];
 }
