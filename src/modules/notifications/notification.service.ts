@@ -1,4 +1,4 @@
-﻿import { approvalDecidedEmail, approvalRequestedEmail, clientMessageEmail, companyRegisteredEmail, documentRequestedEmail, documentDueSoonEmail, monthlySummaryEmail, meetingCancelledEmail, meetingRequestDeclinedEmail, meetingRequestedEmail, meetingScheduledEmail, mentionedEmail, proposalAcceptedEmail, proposalSentEmail, reportPublishedEmail, teamMessageEmail, documentReceivedEmail, sharedWithYouEmail, invoiceIssuedEmail, taskAssignedEmail, taskReviewedEmail, taskSubmittedEmail, workspaceSyncIssueEmail } from "../../emails/templates.js";
+﻿import { approvalDecidedEmail, approvalRequestedEmail, clientMessageEmail, companyRegisteredEmail, documentRequestedEmail, documentDueSoonEmail, monthlySummaryEmail, payoutDecidedEmail, payoutRequestedEmail, meetingCancelledEmail, meetingRequestDeclinedEmail, meetingRequestedEmail, meetingScheduledEmail, mentionedEmail, proposalAcceptedEmail, proposalSentEmail, reportPublishedEmail, teamMessageEmail, documentReceivedEmail, sharedWithYouEmail, invoiceIssuedEmail, taskAssignedEmail, taskReviewedEmail, taskSubmittedEmail, workspaceSyncIssueEmail } from "../../emails/templates.js";
 import { requestLabel } from "../../utils/cr.js";
 import { eligibleAssignees } from "../documents/document.repository.js";
 import { logger } from "../../utils/logger.js";
@@ -272,15 +272,8 @@ export const notifyPayoutRequested = (payoutId: number) =>
       link: "/admin/payouts",
     });
     for (const a of admins) {
-      const subject = `Payout requested: ${p.full_name} (${amount})`;
-      const text = `Hi ${a.full_name},\n\n${p.full_name} requested a payout of ${amount}.\nReview it in Admin > Payouts.`;
-      await sendMail({
-        to: a.email,
-        subject,
-        html: `<p>Hi ${a.full_name},</p><p><strong>${p.full_name}</strong> requested a payout of <strong>${amount}</strong>.</p><p>Review it in <strong>Admin &gt; Payouts</strong>.</p>`,
-        text,
-        idempotencyKey: `payout-requested/${payoutId}/${a.email}`,
-      });
+      const content = payoutRequestedEmail({ adminName: a.full_name, accountantName: p.full_name, amount });
+      await sendMail({ to: a.email, ...content, idempotencyKey: `payout-requested/${payoutId}/${a.email}` });
     }
   });
 
@@ -290,18 +283,10 @@ export const notifyPayoutDecided = (payoutId: number, decision: "approved" | "pa
     const p = await repo.findPayoutDecision(payoutId);
     if (!p || p.status !== decision) return;
     const amount = `₹${Number(p.amount).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-    const verb = decision === "approved" ? "approved" : decision === "paid" ? "paid" : "rejected";
-    const title = `Payout ${verb}: ${amount}`;
-    const extra = decision === "rejected" && p.rejected_reason ? ` Reason: ${p.rejected_reason}` : decision === "approved" ? " It will be paid soon." : "";
+    const title = `Payout ${decision}: ${amount}`;
     await notifyInApp([p.user_id], { event: `payout-${decision}/${payoutId}`, category: "billing", title, body: p.rejected_reason && decision === "rejected" ? p.rejected_reason : amount, link: "/team/earnings" });
-    const text = `Hi ${p.full_name},\n\nYour payout request of ${amount} was ${verb}.${extra}\nSee Earnings in your portal.`;
-    await sendMail({
-      to: p.email,
-      subject: title,
-      html: `<p>Hi ${p.full_name},</p><p>Your payout request of <strong>${amount}</strong> was <strong>${verb}</strong>.${extra.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p><p>See <strong>Earnings</strong> in your portal.</p>`,
-      text,
-      idempotencyKey: `payout-${decision}/${payoutId}/${p.email}`,
-    });
+    const content = payoutDecidedEmail({ name: p.full_name, amount, decision, reason: p.rejected_reason, reference: p.reference });
+    await sendMail({ to: p.email, ...content, idempotencyKey: `payout-${decision}/${payoutId}/${p.email}` });
   });
 
 /** An accountant submitted a registration: every admin hears so someone can approve it. */

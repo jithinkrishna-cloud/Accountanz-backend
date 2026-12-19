@@ -226,6 +226,17 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("accountant payout requests (r
       await expect(admin.reject(adminActor(), p.id, "Too late")).rejects.toMatchObject({ status: 409 });
     });
 
+    it("an old monthly payout can't be rejected, so its pre-start time stays settled", async () => {
+      const u = await makeAccountant();
+      const per = "2020-01";
+      const id = (await execute(`INSERT INTO accountant_payouts (user_id, period, minutes, hourly_rate, amount, status) VALUES (?, ?, 120, 600, 1200, 'approved')`, [u, per])).insertId;
+      await logTask(u, 120, `${per}-15`);
+      await execute(`UPDATE work_logs SET payout_id = ? WHERE user_id = ?`, [id, u]);
+      await expect(admin.reject(adminActor(), id, "No")).rejects.toMatchObject({ status: 409, message: "Old monthly payouts can only be marked paid" });
+      expect((await statusOf(id)).status).toBe("approved");
+      expect((await stamps(u)).every((r) => r.payout_id === id)).toBe(true);
+    });
+
     it("minimum change is used straight away", async () => {
       const u = await makeAccountant();
       await logTask(u, 60);

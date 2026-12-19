@@ -18,7 +18,7 @@ describe("mondayOf", () => {
 describe("buildWeek", () => {
   const days = weekDays("2026-11-30");
   const e = (over: Partial<TimeEntryRow>): TimeEntryRow => ({
-    source: "task", id: 1, ref_id: 10, ref_key: null, title: "GST", client_id: 1, client_name: "Beta", logged_on: "2026-11-30", minutes: 60, note: null, locked: 0, ...over,
+    source: "task", id: 1, ref_id: 10, ref_key: null, title: "GST", client_id: 1, client_name: "Beta", logged_on: "2026-11-30", minutes: 60, note: null, locked: 0, lock_reason: null, ...over,
   });
 
   it("makes one row per task or item with minutes per day, and totals", () => {

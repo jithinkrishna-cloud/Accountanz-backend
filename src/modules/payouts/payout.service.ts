@@ -3,7 +3,7 @@ import type { AuthUser } from "../../types/auth.types.js";
 import { AppError } from "../../utils/app-error.js";
 import { recordAudit } from "../audit/audit.service.js";
 import { notifyPayoutDecided } from "../notifications/notification.service.js";
-import { getPayoutSettings, setPayoutMinimum } from "../settings/settings.repository.js";
+import { getPayoutSettings, lockPayoutSettings, setPayoutMinimum } from "../settings/settings.repository.js";
 import { todayIst } from "../timesheets/timesheet.guard.js";
 import { eligibility, round2 } from "./earnings.service.js";
 import * as repo from "./payout.repository.js";
@@ -67,6 +67,7 @@ export async function reject(actor: AuthUser, id: number, reason: string) {
     const p = await repo.findPayout(id, conn);
     if (!p) throw AppError.notFound("Payout");
     if (p.status !== "requested" && p.status !== "approved") throw AppError.conflict("Only an open payout can be rejected");
+    if (p.period != null) throw AppError.conflict("Old monthly payouts can only be marked paid");
     await repo.rejectPayout(id, reason, actor.id, conn);
     await repo.unstampEntries(id, conn);
     await recordAudit(actor, { action: "Payout rejected", entityType: "AccountantPayout", entityId: id, details: `${p.email} · ${rupees(p.amount)} · ${reason}` }, conn);
@@ -76,6 +77,7 @@ export async function reject(actor: AuthUser, id: number, reason: string) {
 
 export async function setMinimum(actor: AuthUser, amount: number) {
   await withTransaction(async (conn) => {
+    await lockPayoutSettings(conn);
     const { minimum } = await getPayoutSettings(conn);
     await setPayoutMinimum(amount, conn);
     await recordAudit(actor, { action: "Payout minimum changed", entityType: "AccountantPayout", entityId: "minimum", details: `${rupees(minimum)} → ${rupees(amount)}` }, conn);

@@ -8,6 +8,8 @@ const CLIENT_NAME = "COALESCE(c.trade_name, c.legal_name)";
 /** Time is fixed once it is in a payout request, or dated before the payout start date (already settled). */
 const LOCKED_SQL = `(w.payout_id IS NOT NULL OR w.logged_on < (SELECT payout_start_date FROM app_settings WHERE id = 1))`;
 
+const LOCK_REASON_SQL = `(CASE WHEN w.payout_id IS NOT NULL THEN 'payout' WHEN w.logged_on < (SELECT payout_start_date FROM app_settings WHERE id = 1) THEN 'settled' ELSE NULL END)`;
+
 export interface TimeEntryRow {
   source: "task" | "workspace";
   id: number;
@@ -21,6 +23,8 @@ export interface TimeEntryRow {
   minutes: number;
   note: string | null;
   locked: number;
+  /** Task time only: in a payout request, or dated before the payout start date (already settled). */
+  lock_reason: "payout" | "settled" | null;
 }
 
 /**
@@ -30,13 +34,13 @@ export interface TimeEntryRow {
 export function entriesForUser(userId: number, from: string, to: string) {
   return query<TimeEntryRow>(
     `SELECT 'task' AS source, w.id, w.task_id AS ref_id, NULL AS ref_key, t.title, t.client_id, ${CLIENT_NAME} AS client_name,
-            DATE_FORMAT(w.logged_on, '%Y-%m-%d') AS logged_on, w.minutes, w.note, ${LOCKED_SQL} AS locked
+            DATE_FORMAT(w.logged_on, '%Y-%m-%d') AS logged_on, w.minutes, w.note, ${LOCKED_SQL} AS locked, ${LOCK_REASON_SQL} AS lock_reason
        FROM work_logs w JOIN tasks t ON t.id = w.task_id JOIN clients c ON c.id = t.client_id
       WHERE w.user_id = ? AND w.logged_on BETWEEN ? AND ?
      UNION ALL
      SELECT 'workspace' AS source, pw.id, pw.item_id AS ref_id, CONCAT(ps.space_key, '-', pi.number) AS ref_key, pi.title,
             COALESCE(pi.client_id, ps.client_id) AS client_id, ${CLIENT_NAME} AS client_name,
-            DATE_FORMAT(pw.work_date, '%Y-%m-%d') AS logged_on, pw.minutes, pw.note, 1 AS locked
+            DATE_FORMAT(pw.work_date, '%Y-%m-%d') AS logged_on, pw.minutes, pw.note, 1 AS locked, NULL AS lock_reason
        FROM project_item_worklogs pw JOIN project_items pi ON pi.id = pw.item_id JOIN project_spaces ps ON ps.id = pi.space_id
        LEFT JOIN clients c ON c.id = COALESCE(pi.client_id, ps.client_id)
       WHERE pw.user_id = ? AND pw.work_date BETWEEN ? AND ?

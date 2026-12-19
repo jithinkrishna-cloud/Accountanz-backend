@@ -42,6 +42,12 @@ export async function getPayoutSettings(db: Db = pool): Promise<{ minimum: numbe
   return { minimum: Number(row.minimum), start_date: row.start_date };
 }
 
+/** Serialises concurrent edits of the payout settings for the rest of the transaction. */
+export async function lockPayoutSettings(db: PoolConnection): Promise<void> {
+  await execute(`INSERT IGNORE INTO app_settings (id) VALUES (1)`, [], db);
+  await queryOne(`SELECT id FROM app_settings WHERE id = 1 FOR UPDATE`, [], db);
+}
+
 export async function setPayoutMinimum(amount: number, db: PoolConnection): Promise<void> {
   await execute(`INSERT IGNORE INTO app_settings (id) VALUES (1)`, [], db);
   await execute(`UPDATE app_settings SET payout_minimum_amount = ? WHERE id = 1`, [amount], db);

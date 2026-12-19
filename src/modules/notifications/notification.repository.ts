@@ -69,8 +69,8 @@ export const findPayoutForEmail = (payoutId: number) =>
   );
 
 export const findPayoutDecision = (payoutId: number) =>
-  queryOne<{ user_id: number; email: string; full_name: string; amount: number; status: string; rejected_reason: string | null }>(
-    `SELECT po.user_id, u.email, u.full_name, po.amount, po.status, po.rejected_reason FROM accountant_payouts po JOIN users u ON u.id = po.user_id WHERE po.id = ?`,
+  queryOne<{ user_id: number; email: string; full_name: string; amount: number; status: string; rejected_reason: string | null; reference: string | null }>(
+    `SELECT po.user_id, u.email, u.full_name, po.amount, po.status, po.rejected_reason, po.reference FROM accountant_payouts po JOIN users u ON u.id = po.user_id WHERE po.id = ?`,
     [payoutId],
   );
 

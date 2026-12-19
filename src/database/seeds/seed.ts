@@ -17,6 +17,7 @@ import { seedCompliance } from "./demo-compliance.js";
 import type { AuthUser } from "../../types/auth.types.js";
 import { logger } from "../../utils/logger.js";
 import { execute, pool, query, withTransaction, type Param } from "../connection.js";
+import { BACKFILL_SQL } from "../../modules/payouts/payout.backfill.js";
 import { addApprovals, addReports, deleteReportFiles } from "./demo-deliverables.js";
 
 const ins = async (conn: PoolConnection, table: string, row: Record<string, Param>) => {
@@ -448,6 +449,9 @@ async function main() {
         });
       }
     }
+
+    // Stamp the time these payouts settled, so it is not offered for a new request.
+    for (const sql of BACKFILL_SQL) await execute(sql, [], conn);
 
     // ── Internal Workspace space ──
     const spaceId = await ins(conn, "project_spaces", {

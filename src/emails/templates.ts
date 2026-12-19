@@ -248,6 +248,39 @@ export function companyRegisteredEmail(d: { adminName: string; clientId: number;
   };
 }
 
+// ── Accountant payouts ──
+export function payoutRequestedEmail(d: { adminName: string; accountantName: string; amount: string }): EmailContent {
+  const url = appUrl("/admin/payouts");
+  return {
+    subject: `Payout requested: ${d.accountantName} (${d.amount})`,
+    html: layout({
+      title: "A payout was requested",
+      preheader: `${d.accountantName} requested a payout of ${d.amount}.`,
+      body: paragraph(`Hi ${d.adminName},`) + paragraph(`${d.accountantName} requested a payout of ${d.amount}. Review it in Admin > Payouts.`) + button("Review payout", url),
+    }),
+    text: plainText(`Hi ${d.adminName},`, `${d.accountantName} requested a payout of ${d.amount}.`, `Review it in Admin > Payouts: ${url}`),
+  };
+}
+
+export function payoutDecidedEmail(d: { name: string; amount: string; decision: "approved" | "paid" | "rejected"; reason: string | null; reference: string | null }): EmailContent {
+  const url = appUrl("/team/earnings");
+  const title = `Payout ${d.decision}: ${d.amount}`;
+  const extra = d.decision === "rejected" && d.reason ? `Reason: ${d.reason}` : d.decision === "approved" ? "It will be paid soon." : "";
+  return {
+    subject: title,
+    html: layout({
+      title,
+      preheader: `Your payout request of ${d.amount} was ${d.decision}.`,
+      body:
+        paragraph(`Hi ${d.name},`) +
+        paragraph(`Your payout request of ${d.amount} was ${d.decision}.${extra ? ` ${extra}` : ""}`) +
+        (d.decision === "paid" ? facts([["Reference", d.reference]]) : "") +
+        button("Open earnings", url),
+    }),
+    text: plainText(`Hi ${d.name},`, `Your payout request of ${d.amount} was ${d.decision}.${extra ? ` ${extra}` : ""}`, d.decision === "paid" && d.reference ? `Reference: ${d.reference}` : null, `Earnings: ${url}`),
+  };
+}
+
 // ── Staff → client delivery ──
 export function documentRequestedEmail(d: { recipientName: string; clientName: string; requester: string; description: string; period: string | null; dueDate: string | null }): EmailContent {
   const url = appUrl("/app/requests");

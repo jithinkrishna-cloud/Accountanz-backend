@@ -34,7 +34,7 @@ export interface TimesheetRow {
   client_name: string | null;
   minutes: number[];
   total: number;
-  entries: { id: number; logged_on: string; minutes: number; note: string | null; locked: boolean }[];
+  entries: { id: number; logged_on: string; minutes: number; note: string | null; locked: boolean; lock_reason: "payout" | "settled" | null }[];
 }
 
 /** Group a week's entries into one row per task or workspace item, with a minutes figure per day. */
@@ -51,7 +51,7 @@ export function buildWeek(days: string[], entries: repo.TimeEntryRow[]) {
     if (i < 0) continue;
     row.minutes[i]! += Number(e.minutes);
     row.total += Number(e.minutes);
-    row.entries.push({ id: e.id, logged_on: e.logged_on, minutes: Number(e.minutes), note: e.note, locked: Boolean(Number(e.locked)) });
+    row.entries.push({ id: e.id, logged_on: e.logged_on, minutes: Number(e.minutes), note: e.note, locked: Boolean(Number(e.locked)), lock_reason: e.lock_reason });
   }
   const list = [...rows.values()].sort(
     (a, b) => (a.client_name ?? "￿").localeCompare(b.client_name ?? "￿") || a.source.localeCompare(b.source) || a.title.localeCompare(b.title),
