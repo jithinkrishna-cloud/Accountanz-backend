@@ -62,6 +62,12 @@ export const findProposalForEmail = (caseId: number) =>
 export const listAdminContacts = () =>
   query<Contact>(`SELECT id, email, full_name FROM users WHERE portal_role IN ('super_admin', 'ops_admin') AND status = 'active'`);
 
+export const findPayoutForEmail = (payoutId: number) =>
+  queryOne<{ full_name: string; amount: number; status: string }>(
+    `SELECT u.full_name, po.amount, po.status FROM accountant_payouts po JOIN users u ON u.id = po.user_id WHERE po.id = ?`,
+    [payoutId],
+  );
+
 export function findRegistrationForEmail(caseId: number) {
   return queryOne<{ client_id: number; company: string; gstin: string | null; state: string | null; owner_name: string; owner_email: string }>(
     `SELECT c.id AS client_id, COALESCE(c.trade_name, c.legal_name) AS company, c.gstin, c.state, u.full_name AS owner_name, u.email AS owner_email

@@ -257,6 +257,33 @@ export const notifyCompanyRegistered = (caseId: number) =>
     }
   });
 
+/** An accountant asked for a payout: every admin hears so someone can approve it. */
+export const notifyPayoutRequested = (payoutId: number) =>
+  safely("payout-requested", async () => {
+    const p = await repo.findPayoutForEmail(payoutId);
+    if (!p || p.status !== "requested") return;
+    const admins = await repo.listAdminContacts();
+    const amount = `₹${Number(p.amount).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+    await notifyInApp(admins.map((a) => a.id), {
+      event: `payout-requested/${payoutId}`,
+      category: "billing",
+      title: `Payout requested: ${p.full_name}`,
+      body: amount,
+      link: "/admin/payouts",
+    });
+    for (const a of admins) {
+      const subject = `Payout requested: ${p.full_name} (${amount})`;
+      const text = `Hi ${a.full_name},\n\n${p.full_name} requested a payout of ${amount}.\nReview it in Admin > Payouts.`;
+      await sendMail({
+        to: a.email,
+        subject,
+        html: `<p>Hi ${a.full_name},</p><p><strong>${p.full_name}</strong> requested a payout of <strong>${amount}</strong>.</p><p>Review it in <strong>Admin &gt; Payouts</strong>.</p>`,
+        text,
+        idempotencyKey: `payout-requested/${payoutId}/${a.email}`,
+      });
+    }
+  });
+
 /** An accountant submitted a registration: every admin hears so someone can approve it. */
 export const notifyAccountantRegistrationPending = (d: { userId: number; name: string; email: string; role: string }) =>
   safely("accountant-registration-pending", async () => {

@@ -1,4 +1,4 @@
-export const PAYOUT_STATUSES = ["draft", "approved", "paid"] as const;
+export const PAYOUT_STATUSES = ["draft", "requested", "approved", "paid", "rejected", "withdrawn"] as const;
 export type PayoutStatus = (typeof PAYOUT_STATUSES)[number];
 
 export interface PayoutRow {
@@ -15,6 +15,24 @@ export interface PayoutRow {
   reference: string | null;
   bank_account_last4: string | null;
   verification_status: "pending" | "verified" | "rejected" | null;
+  requested_at: string | null;
+  covers_to: string | null;
+  rejected_reason: string | null;
+}
+
+export interface Eligibility {
+  can_request: boolean;
+  reason: string | null;
+}
+
+export interface MyEarnings {
+  unpaid_minutes: number;
+  hourly_rate: number | null;
+  unpaid_amount: number;
+  minimum: number;
+  paid_total: number;
+  eligibility: Eligibility;
+  history: PayoutRow[];
 }
 
 export interface PayoutSummary {
