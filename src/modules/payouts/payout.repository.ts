@@ -101,18 +101,18 @@ export async function deleteDraft(id: number, conn: PoolConnection) {
 const UNPAID = `payout_id IS NULL AND`;
 const idList = (ids: number[]) => ids.map(() => "?").join(", ");
 
-/** Unpaid task + workspace minutes per accountant (all accountants when userIds is null). */
+/** Unpaid task + workspace minutes per accountant (all accountants when userIds is null; employees are never included). */
 export function unpaidTime(userIds: number[] | null, from: string, to: string, db?: PoolConnection) {
   if (userIds && userIds.length === 0) return Promise.resolve([] as { user_id: number; minutes: number }[]);
-  const who = userIds ? ` AND user_id IN (${idList(userIds)})` : "";
-  const ids = userIds ?? [];
+  const who = userIds ? ` AND t.user_id IN (${idList(userIds)})` : "";
   return query<{ user_id: number; minutes: number }>(
     `SELECT t.user_id, CAST(SUM(t.minutes) AS UNSIGNED) AS minutes FROM (
-       SELECT user_id, minutes FROM work_logs WHERE ${UNPAID} logged_on BETWEEN ? AND ?${who}
+       SELECT user_id, minutes FROM work_logs WHERE ${UNPAID} logged_on BETWEEN ? AND ?
        UNION ALL
-       SELECT user_id, minutes FROM project_item_worklogs WHERE ${UNPAID} work_date BETWEEN ? AND ?${who}
-     ) t GROUP BY t.user_id`,
-    [from, to, ...ids, from, to, ...ids],
+       SELECT user_id, minutes FROM project_item_worklogs WHERE ${UNPAID} work_date BETWEEN ? AND ? AND user_id IS NOT NULL
+     ) t JOIN staff_profiles sp ON sp.user_id = t.user_id AND sp.staff_type = 'accountant'
+     WHERE 1 = 1${who} GROUP BY t.user_id`,
+    [from, to, from, to, ...(userIds ?? [])],
     db,
   ).then((rows) => rows.map((r) => ({ user_id: r.user_id, minutes: Number(r.minutes) })));
 }
@@ -147,13 +147,13 @@ export interface EarningsProfile {
 /** The accountant's profile; with conn it takes the row lock that serialises their payout requests. */
 export const findEarningsProfile = (userId: number, conn?: PoolConnection) =>
   queryOne<EarningsProfile>(
-    `SELECT hourly_rate, verification_status, bank_account_number FROM staff_profiles WHERE user_id = ?${conn ? " FOR UPDATE" : ""}`,
+    `SELECT hourly_rate, verification_status, bank_account_number FROM staff_profiles WHERE user_id = ? AND staff_type = 'accountant'${conn ? " FOR UPDATE" : ""}`,
     [userId],
     conn,
   );
 
 export async function hasOpenRequest(userId: number, conn?: PoolConnection) {
-  return !!(await queryOne(`SELECT id FROM accountant_payouts WHERE user_id = ? AND status = 'requested' LIMIT 1`, [userId], conn));
+  return !!(await queryOne(`SELECT id FROM accountant_payouts WHERE user_id = ? AND status IN ('requested', 'approved') LIMIT 1`, [userId], conn));
 }
 
 export async function paidTotal(userId: number) {

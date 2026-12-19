@@ -32,8 +32,9 @@ export async function getMyEarnings(userId: number): Promise<MyEarnings> {
     repo.paidTotal(userId),
     repo.listMyPayouts(userId),
   ]);
+  if (!profile) throw AppError.forbidden("Payouts are for accountants only");
   const unpaid_minutes = unpaid[0]?.minutes ?? 0;
-  const rate = profile?.hourly_rate ?? null;
+  const rate = profile.hourly_rate;
   const unpaid_amount = rate ? round2((unpaid_minutes / 60) * rate) : 0;
   return { unpaid_minutes, hourly_rate: rate, unpaid_amount, minimum, paid_total, eligibility: eligibility(profile, unpaid_amount, minimum, open), history };
 }
@@ -44,10 +45,11 @@ export async function requestPayout(actor: AuthUser): Promise<PayoutRow> {
   const id = await withTransaction(async (conn) => {
     // Locking the profile row makes two simultaneous requests from one accountant take turns.
     const profile = await repo.findEarningsProfile(actor.id, conn);
+    if (!profile) throw AppError.forbidden("Payouts are for accountants only");
     const { minimum, start_date } = await getPayoutSettings(conn);
     const [unpaid] = await repo.unpaidTime([actor.id], start_date, today, conn);
     const minutes = unpaid?.minutes ?? 0;
-    const rate = profile?.hourly_rate ?? 0;
+    const rate = profile.hourly_rate ?? 0;
     const amount = rate ? round2((minutes / 60) * rate) : 0;
     const check = eligibility(profile, amount, minimum, await repo.hasOpenRequest(actor.id, conn));
     if (!check.can_request) throw AppError.conflict(check.reason!);

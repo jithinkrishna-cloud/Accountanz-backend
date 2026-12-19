@@ -4,7 +4,9 @@ import type { AuthUser } from "../../types/auth.types.js";
 // Requesting a payout notifies every real admin in the dev database; keep that out of the test.
 vi.mock("../notifications/notification.service.js", () => ({ notifyPayoutRequested: vi.fn() }));
 
+const { AppError } = await import("../../utils/app-error.js");
 const { pool, execute, query, queryOne } = await import("../../database/connection.js");
+const repo = await import("./payout.repository.js");
 const earnings = await import("./earnings.service.js");
 const { todayIst } = await import("../timesheets/timesheet.guard.js");
 
@@ -26,10 +28,11 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("accountant payout requests (r
   const actorOf = (id: number) => ({ id, email: `${tag}-${id}@example.test`, fullName: "Fixture", role: "bookkeeper" }) as AuthUser;
 
   /** A fresh accountant at rate 600, verified, with bank details, unless overridden. */
-  async function makeAccountant(o: { rate?: number | null; verified?: boolean; bank?: string | null } = {}) {
+  async function makeAccountant(o: { rate?: number | null; verified?: boolean; bank?: string | null; type?: "accountant" | "employee" } = {}) {
     const id = (await execute(`INSERT INTO users (email, full_name, portal_role, status) VALUES (?, ?, 'bookkeeper', 'active')`, [`${tag}-${++seq}@example.test`, `${tag} ${seq}`])).insertId;
-    await execute(`INSERT INTO staff_profiles (user_id, staff_type, hourly_rate, verification_status, bank_account_number) VALUES (?, 'accountant', ?, ?, ?)`, [
+    await execute(`INSERT INTO staff_profiles (user_id, staff_type, hourly_rate, verification_status, bank_account_number) VALUES (?, ?, ?, ?, ?)`, [
       id,
+      o.type ?? "accountant",
       o.rate === undefined ? 600 : o.rate,
       o.verified === false ? "pending" : "verified",
       o.bank === undefined ? "000012345678" : o.bank,
@@ -104,6 +107,9 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("accountant payout requests (r
     await logTask(u, 240);
     const results = await Promise.allSettled([earnings.requestPayout(actorOf(u)), earnings.requestPayout(actorOf(u))]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const lost = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(lost.reason).toBeInstanceOf(AppError);
+    expect(lost.reason).toMatchObject({ status: 409, message: "You already have a request open" });
     const open = await queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM accountant_payouts WHERE user_id = ? AND status = 'requested'`, [u]);
     expect(Number(open!.n)).toBe(1);
   });
@@ -144,5 +150,28 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("accountant payout requests (r
       await expect(earnings.requestPayout(actorOf(u))).rejects.toMatchObject({ status: 409 });
       expect((await stamps(u)).every((r) => r.payout_id === null)).toBe(true);
     }
+  });
+
+  it("an approved payout still counts as an open request", async () => {
+    const u = await makeAccountant();
+    await logTask(u, 240);
+    const p = await earnings.requestPayout(actorOf(u));
+    await execute(`UPDATE accountant_payouts SET status = 'approved' WHERE id = ?`, [p.id]);
+    await logTask(u, 240, yesterday);
+    expect((await earnings.getMyEarnings(u)).eligibility).toEqual({ can_request: false, reason: "You already have a request open" });
+    await expect(earnings.requestPayout(actorOf(u))).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("employees are not counted as accountants and can't request", async () => {
+    const e = await makeAccountant({ type: "employee" });
+    const a = await makeAccountant();
+    await logTask(e, 400);
+    await logSpace(e, 100);
+    await logTask(a, 60);
+    const all = await repo.unpaidTime(null, "2026-12-01", today);
+    expect(all.some((r) => r.user_id === e)).toBe(false);
+    expect(all.find((r) => r.user_id === a)?.minutes).toBe(60);
+    await expect(earnings.getMyEarnings(e)).rejects.toMatchObject({ status: 403 });
+    await expect(earnings.requestPayout(actorOf(e))).rejects.toMatchObject({ status: 403 });
   });
 });
