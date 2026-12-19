@@ -30,3 +30,19 @@ export async function updateSettings(input: UpdateSettingsInput, db: Db) {
     db,
   );
 }
+
+/** The payout minimum and start date. They are not in WRITABLE: only the payout code changes them. */
+export async function getPayoutSettings(db: Db = pool): Promise<{ minimum: number; start_date: string }> {
+  await execute(`INSERT IGNORE INTO app_settings (id) VALUES (1)`, [], db);
+  const row = (await queryOne<{ minimum: string; start_date: string }>(
+    `SELECT payout_minimum_amount AS minimum, DATE_FORMAT(payout_start_date, '%Y-%m-%d') AS start_date FROM app_settings WHERE id = 1`,
+    [],
+    db,
+  ))!;
+  return { minimum: Number(row.minimum), start_date: row.start_date };
+}
+
+export async function setPayoutMinimum(amount: number, db: PoolConnection): Promise<void> {
+  await execute(`INSERT IGNORE INTO app_settings (id) VALUES (1)`, [], db);
+  await execute(`UPDATE app_settings SET payout_minimum_amount = ? WHERE id = 1`, [amount], db);
+}
